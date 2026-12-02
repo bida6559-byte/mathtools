@@ -297,10 +297,16 @@ export default function App() {
           <StepDigitalPass
             event={event}
             issuedPasses={issuedPasses}
-            onDownloadComplete={(refCode) => {
+            onDownloadComplete={(refCode, result) => {
               trackClick('Download Pass PNG');
-              showToast(`Downloaded pass ${refCode} as PNG`, 'success');
+              showToast(
+                result === 'shared'
+                  ? `Pass ${refCode} ready — choose "Save Image" to keep it in Photos`
+                  : `Saved pass ${refCode} to your downloads`,
+                'success'
+              );
             }}
+            onDownloadError={(message) => showToast(message, 'error')}
             onResetOrder={handleResetOrder}
           />
         )}

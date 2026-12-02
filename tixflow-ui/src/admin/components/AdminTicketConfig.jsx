@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, RotateCcw, Save } from 'lucide-react';
+import { Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
 
 export default function AdminTicketConfig({
   event,
@@ -7,6 +7,7 @@ export default function AdminTicketConfig({
   tiers,
   onUpdateTier,
   onAddTier,
+  onDeleteTier,
   onSave,
   saving,
   onDiscard,
@@ -154,19 +155,35 @@ export default function AdminTicketConfig({
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateTier(tier.id, { soldOut: !tier.soldOut })
-                }
-                className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-                  tier.soldOut
-                    ? 'bg-rule text-muted hover:bg-sage/40'
-                    : 'bg-mint text-active-green hover:bg-award-pill'
-                }`}
-              >
-                {tier.soldOut ? 'Sold Out' : 'On Sale'}
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateTier(tier.id, { soldOut: !tier.soldOut })
+                  }
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                    tier.soldOut
+                      ? 'bg-rule text-muted hover:bg-sage/40'
+                      : 'bg-mint text-active-green hover:bg-award-pill'
+                  }`}
+                >
+                  {tier.soldOut ? 'Sold Out' : 'On Sale'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteTier(tier)}
+                  disabled={tier.sold > 0}
+                  aria-label={`Delete ${tier.name}`}
+                  title={
+                    tier.sold > 0
+                      ? 'Tiers with sales cannot be deleted. Mark them Sold Out instead.'
+                      : 'Delete this tier'
+                  }
+                  className="w-8 h-8 rounded-full inline-flex items-center justify-center text-muted hover:text-red-700 hover:bg-red-50 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-muted disabled:cursor-not-allowed transition-colors"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

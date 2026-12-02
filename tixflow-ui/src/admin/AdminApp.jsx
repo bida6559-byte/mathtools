@@ -240,6 +240,18 @@ function AdminConsole({ onSignOut }) {
     }
   };
 
+  const handleDeleteTier = async (tier) => {
+    if (!window.confirm(`Delete the "${tier.name}" ticket tier? This cannot be undone.`)) return;
+    try {
+      await adminApi.deleteTier(tier.id);
+      setDraftTiers((prev) => prev.filter((t) => t.id !== tier.id));
+      await refresh();
+      showToast(`Deleted "${tier.name}"`);
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
   const handleSave = async () => {
     setSaving(true);
     try {
@@ -379,6 +391,7 @@ function AdminConsole({ onSignOut }) {
                 tiers={draftTiers}
                 onUpdateTier={handleUpdateTier}
                 onAddTier={handleAddTier}
+                onDeleteTier={handleDeleteTier}
                 onSave={handleSave}
                 saving={saving}
                 onDiscard={() => {

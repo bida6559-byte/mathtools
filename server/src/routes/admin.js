@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { FieldValue } from 'firebase-admin/firestore';
 import { z } from 'zod';
+import { config } from '../config.js';
 import { auth, db, refs } from '../firebase.js';
 import { HttpError } from '../lib/errors.js';
 import { isValidQrSignature, normalizePassRef } from '../lib/codes.js';
@@ -12,6 +13,7 @@ import {
   getTiers,
   serializeAdminTier,
   serializeEvent,
+  withAvailability,
 } from '../services/catalog.js';
 import { serializeOrderStatus } from '../services/orders.js';
 
@@ -174,6 +176,33 @@ adminRouter.post('/tiers', async (req, res) => {
     createdAt: FieldValue.serverTimestamp(),
   });
   res.status(201).json({ tier: serializeAdminTier(await getTier(id)) });
+});
+
+/**
+ * Deletes a tier only if nobody holds a ticket for it. Tiers with sales stay
+ * (they're on issued passes and in revenue figures); mark them sold out instead.
+ */
+adminRouter.delete('/tiers/:id', async (req, res) => {
+  const tierRef = refs.tier(req.params.id);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(tierRef);
+    if (!snap.exists) throw new HttpError(404, 'Tier not found.');
+    const tier = withAvailability(snap.id, snap.data());
+    if (tier.sold > 0) {
+      throw new HttpError(
+        409,
+        `${tier.name} has ${tier.sold} ticket(s) sold, so it can't be deleted. Mark it "Sold Out" to stop sales instead.`
+      );
+    }
+    if (tier.reserved > 0) {
+      throw new HttpError(
+        409,
+        `${tier.name} has ${tier.reserved} ticket(s) in checkouts right now. Mark it "Sold Out", then delete it in ${config.reservationMinutes} minutes.`
+      );
+    }
+    tx.delete(tierRef);
+  });
+  res.status(204).end();
 });
 
 adminRouter.put('/settings', async (req, res) => {

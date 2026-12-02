@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
+import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 import {
   Download,
   ChevronLeft,
@@ -7,17 +7,18 @@ import {
   CheckCircle2,
   RotateCcw,
 } from 'lucide-react';
-import { exportPassToPng } from '../utils/exportPassToPng';
+import { passFileName, renderPassPng, savePassImage } from '../utils/exportPassToPng';
 
 export default function StepDigitalPass({
   event,
   issuedPasses,
   onDownloadComplete,
+  onDownloadError,
   onResetOrder,
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
-  const qrContainerRef = useRef(null);
+  const qrCanvasRef = useRef(null);
 
   const safeIndex = Math.min(activeIndex, Math.max(0, issuedPasses.length - 1));
   const currentPass = issuedPasses[safeIndex];
@@ -27,13 +28,18 @@ export default function StepDigitalPass({
   const handleDownload = async () => {
     setIsExporting(true);
     try {
-      const svgElement = qrContainerRef.current?.querySelector('svg');
-      await exportPassToPng({
+      const blob = await renderPassPng({
         pass: currentPass,
         event,
-        svgElement,
+        qrCanvas: qrCanvasRef.current,
       });
-      onDownloadComplete?.(currentPass.refCode);
+      const result = await savePassImage(blob, passFileName(currentPass));
+      if (result !== 'cancelled') onDownloadComplete?.(currentPass.refCode, result);
+    } catch (err) {
+      console.error('Pass export failed', err);
+      onDownloadError?.(
+        'Could not save the pass. Take a screenshot of this screen instead — the QR code works the same.'
+      );
     } finally {
       setIsExporting(false);
     }
@@ -155,16 +161,24 @@ export default function StepDigitalPass({
 
         {/* QR Code Section */}
         <div className="px-5 pb-6 pt-2 flex flex-col items-center text-center space-y-3">
-          <div
-            ref={qrContainerRef}
-            className="p-4 rounded-inner-panel bg-white border border-rule"
-          >
+          <div className="p-4 rounded-inner-panel bg-white border border-rule">
             <QRCodeSVG
               value={currentPass.qrPayload}
               size={184}
               level="M"
               bgColor="#ffffff"
               fgColor="#122314"
+            />
+            {/* High-resolution copy used only for the downloaded image */}
+            <QRCodeCanvas
+              ref={qrCanvasRef}
+              value={currentPass.qrPayload}
+              size={620}
+              level="M"
+              bgColor="#ffffff"
+              fgColor="#122314"
+              className="hidden"
+              aria-hidden="true"
             />
           </div>
           <p className="text-xs text-muted">
@@ -182,7 +196,7 @@ export default function StepDigitalPass({
           className="w-full h-12 rounded-action bg-neon hover:bg-neon-hover text-ink font-medium text-base tracking-[-0.001em] transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-neon/60 inline-flex items-center justify-center gap-2 disabled:opacity-60"
         >
           <Download className="w-4 h-4" />
-          <span>{isExporting ? 'Generating PNG...' : 'Download Pass'}</span>
+          <span>{isExporting ? 'Preparing pass…' : 'Save Pass Image'}</span>
         </button>
 
         <button

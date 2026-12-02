@@ -223,6 +223,7 @@ export async function settleOrder(paystackTx) {
       releaseHolds(tx, tierSnaps, reference, (snap) => ['sold', FieldValue.increment(soldByTier[snap.id] || 0)]);
 
       for (const snap of tierSnaps) {
+        if (!snap.exists) continue; // tier deleted after checkout started; pass is still valid
         const t = snap.data();
         if ((t.sold || 0) + (soldByTier[snap.id] || 0) > t.capacity) {
           console.warn(`[orders] Tier ${snap.id} oversold (paid after hold expired) by order ${reference}`);

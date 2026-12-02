@@ -1,8 +1,9 @@
 /**
- * Renders the active digital pass and its SVG QR code onto an offscreen canvas
- * using active CSS design tokens and triggers a PNG download.
+ * Draws the digital pass (with its QR code) onto an offscreen canvas and
+ * returns it as a PNG Blob. `qrCanvas` is a <canvas> rendered by QRCodeCanvas;
+ * drawing canvas-to-canvas never taints, unlike SVG images in Safari.
  */
-export async function exportPassToPng({ pass, event, svgElement }) {
+export async function renderPassPng({ pass, event, qrCanvas }) {
   const styles = getComputedStyle(document.documentElement);
   const token = (name, fallback) => styles.getPropertyValue(name).trim() || fallback;
 
@@ -163,29 +164,17 @@ export async function exportPassToPng({ pass, event, svgElement }) {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Render QR SVG onto canvas
-  if (svgElement) {
-    const serializer = new XMLSerializer();
-    const svgString = serializer.serializeToString(svgElement);
-    const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(svgBlob);
-
-    await new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        const qrSize = 310;
-        const qrX = (width - qrSize) / 2;
-        const qrY = tearY + 52;
-        ctx.drawImage(img, qrX, qrY, qrSize, qrSize);
-        URL.revokeObjectURL(url);
-        resolve();
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        resolve();
-      };
-      img.src = url;
-    });
+  // QR code on a white quiet zone so scanners read it reliably
+  if (qrCanvas) {
+    const qrSize = 310;
+    const pad = 14;
+    const qrX = (width - qrSize) / 2;
+    const qrY = tearY + 52;
+    ctx.fillStyle = colors.white;
+    ctx.fillRect(qrX - pad, qrY - pad, qrSize + pad * 2, qrSize + pad * 2);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+    ctx.imageSmoothingEnabled = true;
   }
 
   // Footer instruction
@@ -206,10 +195,49 @@ export async function exportPassToPng({ pass, event, svgElement }) {
   ctx.arc(cardX + cardW, cardY + 460, 18, 0, Math.PI * 2);
   ctx.fill();
 
-  const cleanRef = pass.refCode.replace(/[^a-zA-Z0-9-]/g, '');
-  const link = document.createElement('a');
-  link.download = `GPM-Dinner-Pass-${cleanRef}.png`;
-  link.href = canvas.toDataURL('image/png');
-  link.click();
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('Could not create the pass image.'))),
+      'image/png'
+    );
+  });
 }
 
+export function passFileName(pass) {
+  return `GPM-Dinner-Pass-${pass.refCode.replace(/[^a-zA-Z0-9-]/g, '')}.png`;
+}
+
+/**
+ * Saves the pass image in the way the device supports best:
+ *  - phones/tablets: the native share sheet ("Save Image" → Photos on iPhone),
+ *    because iOS and in-app browsers (WhatsApp, Instagram) ignore downloads;
+ *  - everything else: a normal file download.
+ * Returns 'shared' | 'downloaded' | 'cancelled'.
+ */
+export async function savePassImage(blob, fileName) {
+  const file = new File([blob], fileName, { type: 'image/png' });
+  const touchDevice = window.matchMedia?.('(pointer: coarse)').matches;
+
+  if (touchDevice && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: 'GPM Dinner Pass' });
+      return 'shared';
+    } catch (err) {
+      if (err?.name === 'AbortError') return 'cancelled';
+      // Share failed for another reason; fall back to a download below.
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Revoke later; revoking immediately can cancel the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return 'downloaded';
+}

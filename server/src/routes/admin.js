@@ -67,15 +67,38 @@ function serializePassRecord(p) {
 }
 
 adminRouter.get('/dashboard', async (_req, res) => {
-  const [event, tiers, passesSnap, settings] = await Promise.all([
+  const [event, tiers, passesSnap, paidOrdersSnap, settings] = await Promise.all([
     getEvent(),
     getTiers(),
     refs.passes().orderBy('createdAt', 'desc').get(),
+    refs.orders().where('status', '==', 'paid').get(),
     getSettings(),
   ]);
+
+  // Revenue comes from what each order was actually charged, not from
+  // today's tier prices (which admins can change after tickets are sold).
+  const revenue = { ticketSales: 0, serviceFees: 0, totalCollected: 0, paidOrders: paidOrdersSnap.size };
+  for (const doc of paidOrdersSnap.docs) {
+    const o = doc.data();
+    revenue.ticketSales += o.subtotalPesewas || 0;
+    revenue.serviceFees += o.feePesewas || 0;
+    revenue.totalCollected += o.totalPesewas || 0;
+  }
+  const tierRevenue = {};
+  for (const doc of passesSnap.docs) {
+    const p = doc.data();
+    tierRevenue[p.tierId] = (tierRevenue[p.tierId] || 0) + (p.pricePesewas || 0);
+  }
+
   res.json({
     event: serializeEvent(event),
-    tiers: tiers.map(serializeAdminTier),
+    revenue: {
+      ticketSales: toGhs(revenue.ticketSales),
+      serviceFees: toGhs(revenue.serviceFees),
+      totalCollected: toGhs(revenue.totalCollected),
+      paidOrders: revenue.paidOrders,
+    },
+    tiers: tiers.map((t) => ({ ...serializeAdminTier(t), revenue: toGhs(tierRevenue[t.id] || 0) })),
     passRecords: passesSnap.docs.map((d) => serializePassRecord(d.data())),
     reconciliationEnabled: settings.reconciliationEnabled === true,
   });

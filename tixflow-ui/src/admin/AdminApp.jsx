@@ -373,7 +373,12 @@ function AdminConsole({ onSignOut }) {
         ) : (
           <>
             {activeTab === 'overview' && (
-              <AdminOverview event={data.event} tiers={data.tiers} passRecords={data.passRecords} />
+              <AdminOverview
+                event={data.event}
+                tiers={data.tiers}
+                passRecords={data.passRecords}
+                revenue={data.revenue}
+              />
             )}
 
             {activeTab === 'buyers' && (

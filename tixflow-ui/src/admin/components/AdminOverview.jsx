@@ -9,16 +9,15 @@ import {
   Clock,
 } from 'lucide-react';
 
-export default function AdminOverview({ event, tiers, passRecords }) {
+const money = (n) =>
+  (n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export default function AdminOverview({ event, tiers, passRecords, revenue }) {
   const [query, setQuery] = useState('');
 
   const metrics = useMemo(() => {
     const totalSold = tiers.reduce((sum, t) => sum + (t.sold || 0), 0);
     const totalCapacity = tiers.reduce((sum, t) => sum + (t.capacity || 0), 0);
-    const totalRevenue = tiers.reduce(
-      (sum, t) => sum + (t.sold || 0) * (t.price || 0),
-      0
-    );
     const checkedInCount = passRecords.filter((p) => p.checkedIn).length;
     const memberCount = passRecords.filter(
       (p) => p.membership === 'member'
@@ -27,7 +26,6 @@ export default function AdminOverview({ event, tiers, passRecords }) {
     return {
       totalSold,
       totalCapacity,
-      totalRevenue,
       checkedInCount,
       memberCount,
       sellThroughPct:
@@ -58,9 +56,12 @@ export default function AdminOverview({ event, tiers, passRecords }) {
             <Banknote className="w-4 h-4 text-neon" />
           </div>
           <p className="text-2xl font-bold tabular-nums">
-            {event.currency} {metrics.totalRevenue.toLocaleString()}
+            {event.currency} {money(revenue?.totalCollected)}
           </p>
-          <p className="text-xs text-sage">Gross ticket sales</p>
+          <p className="text-xs text-sage">
+            Tickets {money(revenue?.ticketSales)} + fees {money(revenue?.serviceFees)} ·{' '}
+            {revenue?.paidOrders || 0} paid {revenue?.paidOrders === 1 ? 'order' : 'orders'}
+          </p>
         </div>
 
         <div className="rounded-inner-panel bg-white border border-rule p-4 space-y-2 shadow-culture-card">
@@ -142,7 +143,7 @@ export default function AdminOverview({ event, tiers, passRecords }) {
                   </div>
                   <span className="text-xs font-medium text-muted tabular-nums">
                     {tier.sold} / {tier.capacity} · {event.currency}{' '}
-                    {(tier.sold * tier.price).toLocaleString()}
+                    {money(tier.revenue)}
                   </span>
                 </div>
                 <div className="h-2 w-full rounded-full bg-paper overflow-hidden border border-rule">

@@ -1,50 +1,37 @@
 import { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
-import jwt from 'jsonwebtoken';
+import { FieldValue } from 'firebase-admin/firestore';
 import { z } from 'zod';
-import { config } from '../config.js';
-import { query, withTransaction } from '../db.js';
+import { auth, db, refs } from '../firebase.js';
 import { HttpError } from '../lib/errors.js';
-import { isValidQrSignature, normalizePassRef, safeEqual } from '../lib/codes.js';
-import { formatDateTime, formatRelative, formatTime, toGhs, toPesewas } from '../lib/format.js';
+import { isValidQrSignature, normalizePassRef } from '../lib/codes.js';
+import { asDate, formatDateTime, formatRelative, formatTime, toGhs, toPesewas } from '../lib/format.js';
 import {
   getEvent,
-  getSetting,
-  getTierStats,
+  getSettings,
+  getTier,
+  getTiers,
   serializeAdminTier,
   serializeEvent,
-  setSetting,
 } from '../services/catalog.js';
 import { serializeOrderStatus } from '../services/orders.js';
 
 export const adminRouter = Router();
 
 // ---- Auth -----------------------------------------------------------------
+// Admins sign in with Firebase Auth in the browser and send their ID token.
+// Only accounts with the custom claim { admin: true } get through
+// (grant it with `npm run set-admin -- someone@example.com`).
 
-const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  message: { error: 'Too many login attempts. Try again in 15 minutes.' },
-});
-
-adminRouter.post('/login', loginLimiter, (req, res) => {
-  const { password } = z.object({ password: z.string().min(1).max(200) }).parse(req.body);
-  if (!safeEqual(password, config.adminPassword)) {
-    throw new HttpError(401, 'Incorrect password.');
-  }
-  const token = jwt.sign({ role: 'admin' }, config.jwtSecret, { expiresIn: '12h' });
-  res.json({ token, expiresInSeconds: 12 * 60 * 60 });
-});
-
-function requireAdmin(req, _res, next) {
+async function requireAdmin(req, _res, next) {
   const header = req.get('authorization') || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  if (!token) return next(new HttpError(401, 'Please sign in.'));
+  const idToken = header.startsWith('Bearer ') ? header.slice(7) : null;
+  if (!idToken) return next(new HttpError(401, 'Please sign in.'));
   try {
-    const payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
-    if (payload.role !== 'admin') throw new Error('not admin');
+    const decoded = await auth.verifyIdToken(idToken, true);
+    if (decoded.admin !== true) {
+      return next(new HttpError(403, 'This account does not have admin access.'));
+    }
+    req.admin = { uid: decoded.uid, email: decoded.email };
     next();
   } catch {
     next(new HttpError(401, 'Your session has expired. Please sign in again.'));
@@ -53,70 +40,64 @@ function requireAdmin(req, _res, next) {
 
 adminRouter.use(requireAdmin);
 
+adminRouter.get('/me', (req, res) => {
+  res.json(req.admin);
+});
+
 // ---- Dashboard data --------------------------------------------------------
 
-async function listPassRecords() {
-  const { rows } = await query(
-    `SELECT p.ref_code, p.attendee, p.tier_id, p.tier_name, p.price_pesewas,
-            p.created_at, p.checked_in_at,
-            o.email, o.phone, o.membership, o.payment_label, o.payment_method, o.reference
-     FROM passes p JOIN orders o ON o.id = p.order_id
-     ORDER BY p.created_at DESC, p.ref_code`
-  );
-  return rows.map(serializePassRecord);
-}
-
-function serializePassRecord(r) {
+function serializePassRecord(p) {
   return {
-    refCode: r.ref_code,
-    attendee: r.attendee,
-    phone: r.phone,
-    email: r.email,
-    tierId: r.tier_id,
-    tierName: r.tier_name,
-    price: toGhs(r.price_pesewas),
-    membership: r.membership,
-    paymentMethod: r.payment_label || (r.payment_method === 'momo' ? 'Mobile Money' : 'Card'),
-    orderReference: r.reference,
-    purchasedAt: formatDateTime(r.created_at),
-    checkedIn: Boolean(r.checked_in_at),
-    checkedInAt: formatTime(r.checked_in_at),
+    refCode: p.refCode,
+    attendee: p.attendee,
+    phone: p.phone,
+    email: p.email,
+    tierId: p.tierId,
+    tierName: p.tierName,
+    price: toGhs(p.pricePesewas),
+    membership: p.membership,
+    paymentMethod: p.paymentLabel || 'Paystack',
+    orderReference: p.orderReference,
+    purchasedAt: formatDateTime(p.createdAt),
+    checkedIn: Boolean(p.checkedInAt),
+    checkedInAt: formatTime(p.checkedInAt),
   };
 }
 
 adminRouter.get('/dashboard', async (_req, res) => {
-  const [event, tiers, passes, reconciliationEnabled] = await Promise.all([
+  const [event, tiers, passesSnap, settings] = await Promise.all([
     getEvent(),
-    getTierStats(),
-    listPassRecords(),
-    getSetting('reconciliation_enabled', true),
+    getTiers(),
+    refs.passes().orderBy('createdAt', 'desc').get(),
+    getSettings(),
   ]);
   res.json({
     event: serializeEvent(event),
     tiers: tiers.map(serializeAdminTier),
-    passRecords: passes,
-    reconciliationEnabled: reconciliationEnabled === true,
+    passRecords: passesSnap.docs.map((d) => serializePassRecord(d.data())),
+    reconciliationEnabled: settings.reconciliationEnabled === true,
   });
 });
 
 adminRouter.get('/orders', async (req, res) => {
   const status = z.enum(['pending', 'paid', 'failed']).optional().parse(req.query.status);
-  const { rows } = await query(
-    `SELECT * FROM orders WHERE ($1::text IS NULL OR status = $1) ORDER BY created_at DESC LIMIT 500`,
-    [status ?? null]
-  );
-  res.json({
-    orders: rows.map((o) => ({
+  // Filtered in memory to avoid needing a composite Firestore index.
+  const snap = await refs.orders().orderBy('createdAt', 'desc').limit(1000).get();
+  const orders = snap.docs
+    .map((d) => d.data())
+    .filter((o) => !status || o.status === status)
+    .slice(0, 500)
+    .map((o) => ({
       ...serializeOrderStatus(o),
-      fullName: o.full_name,
+      fullName: o.fullName,
       email: o.email,
       phone: o.phone,
-      paymentLabel: o.payment_label,
-      failureReason: o.failure_reason,
-      createdAt: o.created_at,
-      paidAt: o.paid_at,
-    })),
-  });
+      paymentLabel: o.paymentLabel || null,
+      failureReason: o.failureReason || null,
+      createdAt: asDate(o.createdAt),
+      paidAt: asDate(o.paidAt),
+    }));
+  res.json({ orders });
 });
 
 // ---- Config ---------------------------------------------------------------
@@ -132,13 +113,8 @@ const eventSchema = z.object({
 
 adminRouter.put('/event', async (req, res) => {
   const e = eventSchema.parse(req.body);
-  const { rows } = await query(
-    `UPDATE event SET title = $1, subtitle = COALESCE($2, subtitle), status = COALESCE($3, status),
-            date_label = $4, gates_open = COALESCE($5, gates_open), venue = $6, updated_at = now()
-     WHERE id = 1 RETURNING *`,
-    [e.title, e.subtitle ?? null, e.status ?? null, e.date, e.gatesOpen ?? null, e.venue]
-  );
-  res.json({ event: serializeEvent(rows[0]) });
+  await refs.event().set({ ...e, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  res.json({ event: serializeEvent(await getEvent()) });
 });
 
 const tierFields = {
@@ -159,28 +135,17 @@ const createTierSchema = z.object({
 });
 
 adminRouter.put('/tiers/:id', async (req, res) => {
-  const patch = updateTierSchema.parse(req.body);
-  const { rows } = await query(
-    `UPDATE tiers SET
-       name = COALESCE($2, name),
-       price_pesewas = COALESCE($3, price_pesewas),
-       capacity = COALESCE($4, capacity),
-       description = COALESCE($5, description),
-       sold_out = COALESCE($6, sold_out),
-       perks = COALESCE($7::jsonb, perks)
-     WHERE id = $1 RETURNING id`,
-    [
-      req.params.id,
-      patch.name ?? null,
-      patch.price === undefined ? null : toPesewas(patch.price),
-      patch.capacity ?? null,
-      patch.description ?? null,
-      patch.soldOut ?? null,
-      patch.perks ? JSON.stringify(patch.perks) : null,
-    ]
-  );
-  if (!rows.length) throw new HttpError(404, 'Tier not found.');
-  const [tier] = await getTierStats(undefined, [rows[0].id]);
+  const { price, ...rest } = updateTierSchema.parse(req.body);
+  const patch = { ...rest, ...(price === undefined ? {} : { pricePesewas: toPesewas(price) }) };
+  try {
+    // update() only touches the given fields, so it can't clobber `sold` or `reservations`.
+    if (Object.keys(patch).length) await refs.tier(req.params.id).update(patch);
+  } catch (err) {
+    if (err.code === 5) throw new HttpError(404, 'Tier not found.'); // 5 = NOT_FOUND
+    throw err;
+  }
+  const tier = await getTier(req.params.id);
+  if (!tier) throw new HttpError(404, 'Tier not found.');
   res.json({ tier: serializeAdminTier(tier) });
 });
 
@@ -193,35 +158,36 @@ adminRouter.post('/tiers', async (req, res) => {
     .slice(0, 40);
   const id = `${slug || 'tier'}-${Date.now().toString(36)}`;
 
-  await query(
-    `INSERT INTO tiers (id, name, price_pesewas, capacity, sold_out, description, perks, sort_order)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, (SELECT COALESCE(max(sort_order), 0) + 1 FROM tiers))`,
-    [
-      id,
-      t.name,
-      toPesewas(t.price),
-      t.capacity,
-      t.soldOut ?? false,
-      t.description || 'Custom event admission pass.',
-      JSON.stringify(t.perks ?? ['Digital QR Entry']),
-    ]
-  );
-  const [tier] = await getTierStats(undefined, [id]);
-  res.status(201).json({ tier: serializeAdminTier(tier) });
+  const last = await refs.tiers().orderBy('sortOrder', 'desc').limit(1).get();
+  const sortOrder = last.empty ? 0 : (last.docs[0].data().sortOrder || 0) + 1;
+
+  await refs.tier(id).create({
+    name: t.name,
+    pricePesewas: toPesewas(t.price),
+    capacity: t.capacity,
+    soldOut: t.soldOut ?? false,
+    description: t.description || 'Custom event admission pass.',
+    perks: t.perks ?? ['Digital QR Entry'],
+    sold: 0,
+    reservations: {},
+    sortOrder,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  res.status(201).json({ tier: serializeAdminTier(await getTier(id)) });
 });
 
 adminRouter.put('/settings', async (req, res) => {
   const { reconciliationEnabled } = z
     .object({ reconciliationEnabled: z.boolean() })
     .parse(req.body);
-  await setSetting('reconciliation_enabled', reconciliationEnabled);
+  await refs.settings().set({ reconciliationEnabled }, { merge: true });
   res.json({ reconciliationEnabled });
 });
 
 // ---- Gate check-in ---------------------------------------------------------
 
 /**
- * Accepts either a scanned QR payload ({"ref","sig"} JSON — signature required)
+ * Accepts either a scanned QR payload ({"ref","sig"} JSON, signature required)
  * or a reference code typed by staff.
  */
 adminRouter.post('/checkin', async (req, res) => {
@@ -248,40 +214,36 @@ adminRouter.post('/checkin', async (req, res) => {
     ref = normalizePassRef(code);
   }
 
-  const result = await withTransaction(async (client) => {
-    const { rows } = await client.query(
-      `SELECT p.*, o.membership, o.status AS order_status
-       FROM passes p JOIN orders o ON o.id = p.order_id
-       WHERE p.ref_code = $1 FOR UPDATE OF p`,
-      [ref]
-    );
-    const pass = rows[0];
-    if (!pass || pass.order_status !== 'paid') {
+  if (!/^#TK-[A-Z0-9]{4,12}$/.test(ref)) {
+    return res.json({ status: 'invalid', code: ref, message: 'Pass not found. Please check the reference code.' });
+  }
+
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(refs.pass(ref));
+    if (!snap.exists) {
       return { status: 'invalid', code: ref, message: 'Pass not found. Please check the reference code.' };
     }
-
+    const pass = snap.data();
     const summary = {
-      refCode: pass.ref_code,
+      refCode: pass.refCode,
       attendee: pass.attendee,
-      tierName: pass.tier_name,
+      tierName: pass.tierName,
       membership: pass.membership,
     };
 
-    if (pass.checked_in_at) {
+    if (pass.checkedInAt) {
       return {
         status: 'duplicate',
-        pass: { ...summary, checkedIn: true, checkedInAt: formatTime(pass.checked_in_at) },
-        message: `Already checked in at ${formatTime(pass.checked_in_at)}.`,
+        pass: { ...summary, checkedIn: true, checkedInAt: formatTime(pass.checkedInAt) },
+        message: `Already checked in at ${formatTime(pass.checkedInAt)}.`,
       };
     }
 
-    const { rows: updated } = await client.query(
-      'UPDATE passes SET checked_in_at = now() WHERE ref_code = $1 RETURNING checked_in_at',
-      [ref]
-    );
+    const now = new Date();
+    tx.update(snap.ref, { checkedInAt: now, checkedInBy: req.admin.email || req.admin.uid });
     return {
       status: 'valid',
-      pass: { ...summary, checkedIn: true, checkedInAt: formatTime(updated[0].checked_in_at) },
+      pass: { ...summary, checkedIn: true, checkedInAt: formatTime(now) },
       message: 'Valid pass — Welcome to GPM Dinner!',
     };
   });
@@ -292,38 +254,35 @@ adminRouter.post('/checkin', async (req, res) => {
 // ---- Analytics -------------------------------------------------------------
 
 adminRouter.get('/analytics', async (_req, res) => {
-  const [totals, steps, clicks, recent] = await Promise.all([
-    query(
-      `SELECT
-         count(*) FILTER (WHERE type = 'visit' AND step = 1) AS total_visits,
-         count(DISTINCT visitor_id) FILTER (WHERE type = 'visit') AS unique_visitors,
-         count(*) FILTER (WHERE type = 'click') AS total_clicks
-       FROM analytics_events`
-    ),
-    query(`SELECT step, count(*) AS n FROM analytics_events WHERE type = 'visit' GROUP BY step`),
-    query(`SELECT label, count(*) AS n FROM analytics_events WHERE type = 'click' GROUP BY label`),
-    query(`SELECT id, type, label, created_at FROM analytics_events ORDER BY id DESC LIMIT 15`),
+  const [summarySnap, recentSnap] = await Promise.all([
+    refs.analyticsSummary().get(),
+    refs.analyticsEvents().orderBy('createdAt', 'desc').limit(15).get(),
   ]);
+  const s = summarySnap.data() || {};
 
-  const t = totals.rows[0];
   res.json({
-    totalVisits: t.total_visits,
-    uniqueVisitors: t.unique_visitors,
-    totalClicks: t.total_clicks,
-    stepViews: Object.fromEntries(
-      [1, 2, 3, 4].map((s) => [`step${s}`, steps.rows.find((r) => r.step === s)?.n || 0])
-    ),
-    clickCounts: Object.fromEntries(clicks.rows.map((r) => [r.label, r.n])),
-    recentEvents: recent.rows.map((e) => ({
-      id: e.id,
-      type: e.type,
-      label: e.type === 'click' ? `Clicked ${e.label}` : e.label,
-      time: formatRelative(e.created_at),
-    })),
+    totalVisits: s.totalVisits || 0,
+    uniqueVisitors: s.uniqueVisitors || 0,
+    totalClicks: s.totalClicks || 0,
+    stepViews: Object.fromEntries([1, 2, 3, 4].map((n) => [`step${n}`, s.stepViews?.[`step${n}`] || 0])),
+    clickCounts: s.clickCounts || {},
+    recentEvents: recentSnap.docs.map((d) => {
+      const e = d.data();
+      return {
+        id: d.id,
+        type: e.type,
+        label: e.type === 'click' ? `Clicked ${e.label}` : e.label,
+        time: e.createdAt ? formatRelative(e.createdAt) : 'Just now',
+      };
+    }),
   });
 });
 
 adminRouter.delete('/analytics', async (_req, res) => {
-  await query('TRUNCATE analytics_events');
+  await Promise.all([
+    db.recursiveDelete(refs.analyticsEvents()),
+    db.recursiveDelete(refs.analyticsVisitors()),
+    refs.analyticsSummary().delete(),
+  ]);
   res.status(204).end();
 });

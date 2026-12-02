@@ -4,7 +4,6 @@ import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { ZodError } from 'zod';
 import { config } from './config.js';
-import { query } from './db.js';
 import { adminRouter } from './routes/admin.js';
 import { publicRouter } from './routes/public.js';
 import { recoverRouter } from './routes/recover.js';
@@ -18,8 +17,8 @@ export function createApp() {
   app.disable('x-powered-by');
   app.use(helmet());
 
-  app.get('/healthz', async (_req, res) => {
-    await query('SELECT 1');
+  // Kept DB-free: Render polls this often and Firestore bills per read.
+  app.get('/healthz', (_req, res) => {
     res.json({ ok: true });
   });
 

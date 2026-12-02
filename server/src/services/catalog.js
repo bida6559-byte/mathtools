@@ -1,46 +1,57 @@
 import { config } from '../config.js';
-import { query } from '../db.js';
+import { refs } from '../firebase.js';
 import { toGhs } from '../lib/format.js';
 
 /**
- * Per-tier sold count (issued passes) and reserved count (unpaid orders
- * still inside the reservation window). Pass a transaction client to read
- * consistently with row locks held.
+ * Tickets held by unpaid orders that are still inside the reservation window.
+ * Each tier doc keeps `reservations: { [orderReference]: { quantity, expiresAt } }`.
  */
-export async function getTierStats(db = { query }, tierIds = null) {
-  const { rows } = await db.query(
-    `SELECT t.*,
-            (SELECT count(*) FROM passes p WHERE p.tier_id = t.id) AS sold,
-            COALESCE((
-              SELECT sum((item->>'quantity')::int)
-              FROM orders o, jsonb_array_elements(o.items) AS item
-              WHERE o.status = 'pending'
-                AND o.created_at > now() - make_interval(mins => $1)
-                AND item->>'tierId' = t.id
-            ), 0) AS reserved
-     FROM tiers t
-     WHERE ($2::text[] IS NULL OR t.id = ANY($2::text[]))
-     ORDER BY t.sort_order, t.created_at`,
-    [config.reservationMinutes, tierIds]
+export function activeHolds(tier, now = Date.now()) {
+  return Object.values(tier.reservations || {}).reduce(
+    (sum, r) => (r.expiresAt > now ? sum + r.quantity : sum),
+    0
   );
-  return rows.map((t) => ({
-    ...t,
-    available: Math.max(0, t.capacity - t.sold - t.reserved),
-  }));
+}
+
+export function withAvailability(id, tier, now = Date.now()) {
+  const reserved = activeHolds(tier, now);
+  return {
+    id,
+    ...tier,
+    sold: tier.sold || 0,
+    reserved,
+    available: Math.max(0, tier.capacity - (tier.sold || 0) - reserved),
+  };
+}
+
+export async function getTiers() {
+  const snap = await refs.tiers().orderBy('sortOrder').get();
+  const now = Date.now();
+  return snap.docs.map((d) => withAvailability(d.id, d.data(), now));
+}
+
+export async function getTier(id) {
+  const snap = await refs.tier(id).get();
+  return snap.exists ? withAvailability(snap.id, snap.data()) : null;
 }
 
 export async function getEvent() {
-  const { rows } = await query('SELECT * FROM event WHERE id = 1');
-  return rows[0];
+  const snap = await refs.event().get();
+  return snap.data();
+}
+
+export async function getSettings() {
+  const snap = await refs.settings().get();
+  return { reconciliationEnabled: true, ...(snap.data() || {}) };
 }
 
 export function serializeEvent(e) {
   return {
     title: e.title,
-    subtitle: e.subtitle,
-    status: e.status,
-    date: e.date_label,
-    gatesOpen: e.gates_open,
+    subtitle: e.subtitle || '',
+    status: e.status || '',
+    date: e.date,
+    gatesOpen: e.gatesOpen || '',
     venue: e.venue,
     currency: e.currency,
   };
@@ -50,11 +61,11 @@ export function serializePublicTier(t) {
   return {
     id: t.id,
     name: t.name,
-    price: toGhs(t.price_pesewas),
-    description: t.description,
-    perks: t.perks,
-    soldOut: t.sold_out || t.available <= 0,
-    available: t.sold_out ? 0 : t.available,
+    price: toGhs(t.pricePesewas),
+    description: t.description || '',
+    perks: t.perks || [],
+    soldOut: t.soldOut || t.available <= 0,
+    available: t.soldOut ? 0 : t.available,
   };
 }
 
@@ -62,25 +73,14 @@ export function serializeAdminTier(t) {
   return {
     id: t.id,
     name: t.name,
-    price: toGhs(t.price_pesewas),
+    price: toGhs(t.pricePesewas),
     capacity: t.capacity,
     sold: t.sold,
     reserved: t.reserved,
-    soldOut: t.sold_out,
-    description: t.description,
-    perks: t.perks,
+    soldOut: Boolean(t.soldOut),
+    description: t.description || '',
+    perks: t.perks || [],
   };
 }
 
-export async function getSetting(key, fallback) {
-  const { rows } = await query('SELECT value FROM settings WHERE key = $1', [key]);
-  return rows.length ? rows[0].value : fallback;
-}
-
-export async function setSetting(key, value) {
-  await query(
-    `INSERT INTO settings (key, value) VALUES ($1, $2::jsonb)
-     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-    [key, JSON.stringify(value)]
-  );
-}
+export const reservationWindowMs = () => config.reservationMinutes * 60 * 1000;

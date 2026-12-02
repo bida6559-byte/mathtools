@@ -6,6 +6,7 @@ try {
 }
 
 const isProd = process.env.NODE_ENV === 'production';
+const usingEmulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 
 function required(name) {
   const value = process.env[name];
@@ -33,12 +34,20 @@ if (isProd && !paystackSecretKey.startsWith('sk_')) {
   throw new Error('PAYSTACK_SECRET_KEY does not look like a Paystack secret key');
 }
 
+const firebaseServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT?.trim() || '';
+if (!firebaseServiceAccount && !usingEmulator && !process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+  throw new Error(
+    'Missing Firebase credentials: set FIREBASE_SERVICE_ACCOUNT (service-account JSON, raw or base64)'
+  );
+}
+
 export const config = {
   isProd,
   port: Number(process.env.PORT) || 4000,
-  databaseUrl: required('DATABASE_URL'),
-  databaseSsl: process.env.DATABASE_SSL, // 'true' | 'false' | undefined (auto)
-  poolMax: Number(process.env.PG_POOL_MAX) || 10,
+
+  firebaseServiceAccount,
+  firebaseProjectId: process.env.FIREBASE_PROJECT_ID?.trim(),
+  usingEmulator,
 
   paystackSecretKey,
   paystackBaseUrl: (process.env.PAYSTACK_BASE_URL || 'https://api.paystack.co').replace(/\/+$/, ''),
@@ -47,19 +56,9 @@ export const config = {
   frontendUrls,
   publicFrontendUrl: frontendUrls[0],
 
-  adminPassword: secret('ADMIN_PASSWORD'),
-  jwtSecret: secret('JWT_SECRET'),
   qrSecret: secret('QR_SIGNING_SECRET'),
 
   serviceFeeBps: Number(process.env.SERVICE_FEE_BPS ?? 500), // 500 = 5%
   reservationMinutes: Number(process.env.RESERVATION_MINUTES ?? 30),
   maxTicketsPerOrder: Number(process.env.MAX_TICKETS_PER_ORDER ?? 10),
-
-  smtp: {
-    host: process.env.SMTP_HOST,
-    port: Number(process.env.SMTP_PORT) || 587,
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
-    from: process.env.MAIL_FROM || process.env.SMTP_USER,
-  },
 };

@@ -14,7 +14,9 @@ import AdminBuyers from './components/AdminBuyers';
 import AdminAnalytics from './components/AdminAnalytics';
 import AdminTicketConfig from './components/AdminTicketConfig';
 import AdminQrScanner from './components/AdminQrScanner';
-import { adminApi, adminLogin, adminSession } from '../lib/api';
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { adminApi } from '../lib/api';
+import { auth } from '../lib/firebase';
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -40,44 +42,54 @@ function useToast() {
 }
 
 export default function AdminApp() {
-  const [signedIn, setSignedIn] = useState(() => Boolean(adminSession.get()));
+  // 'loading' | 'signedOut' | 'notAdmin' | 'admin'
+  const [status, setStatus] = useState(auth ? 'loading' : 'unconfigured');
+  const [email, setEmail] = useState('');
 
-  if (!signedIn) return <AdminLogin onSignedIn={() => setSignedIn(true)} />;
-  return (
-    <AdminConsole
-      onSignOut={() => {
-        adminSession.clear();
-        setSignedIn(false);
-      }}
-    />
-  );
+  useEffect(() => {
+    if (!auth) return undefined;
+    return onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setStatus('signedOut');
+        return;
+      }
+      setEmail(user.email || '');
+      // Force refresh so a newly granted admin claim is picked up immediately.
+      const { claims } = await user.getIdTokenResult(true);
+      setStatus(claims.admin === true ? 'admin' : 'notAdmin');
+    });
+  }, []);
+
+  const handleSignOut = () => signOut(auth);
+
+  if (status === 'unconfigured') {
+    return <AdminShell>Firebase is not configured for this site (VITE_FIREBASE_* variables).</AdminShell>;
+  }
+  if (status === 'loading') return <AdminShell>Loading…</AdminShell>;
+  if (status === 'signedOut') return <AdminLogin />;
+  if (status === 'notAdmin') {
+    return (
+      <AdminShell>
+        <p className="text-sm text-body">
+          <strong>{email}</strong> is signed in but does not have admin access.
+        </p>
+        <button
+          type="button"
+          onClick={handleSignOut}
+          className="w-full h-11 rounded-action bg-neon hover:bg-neon-hover text-ink font-semibold text-sm"
+        >
+          Sign in with another account
+        </button>
+      </AdminShell>
+    );
+  }
+  return <AdminConsole onSignOut={handleSignOut} />;
 }
 
-function AdminLogin({ onSignedIn }) {
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      await adminLogin(password);
-      onSignedIn();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
+function AdminShell({ children }) {
   return (
     <div className="min-h-screen w-full bg-forest flex items-center justify-center px-4">
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-sm rounded-outer-shell bg-white p-6 space-y-4 shadow-culture-card"
-      >
+      <div className="w-full max-w-sm rounded-outer-shell bg-white p-6 space-y-4 shadow-culture-card">
         <div className="flex items-center gap-2.5">
           <img src="/logo.jpg" alt="" className="w-10 h-10 rounded-full object-contain" />
           <div>
@@ -89,9 +101,59 @@ function AdminLogin({ onSignedIn }) {
             </p>
           </div>
         </div>
+        {typeof children === 'string' ? <p className="text-sm text-muted">{children}</p> : children}
+      </div>
+    </div>
+  );
+}
+
+const inputClass =
+  'w-full h-12 px-4 rounded-[6px] bg-white border border-input-edge text-ink text-base focus:outline-none focus:border-active-green focus:ring-2 focus:ring-neon/40';
+
+function AdminLogin() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+      // onAuthStateChanged in AdminApp takes it from here.
+    } catch (err) {
+      setError(
+        err.code === 'auth/too-many-requests'
+          ? 'Too many attempts. Try again in a few minutes.'
+          : 'Incorrect email or password.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AdminShell>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label htmlFor="admin-email" className="block text-xs font-medium text-muted mb-1">
+            Email
+          </label>
+          <input
+            id="admin-email"
+            type="email"
+            autoComplete="username"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className={inputClass}
+          />
+        </div>
         <div>
           <label htmlFor="admin-password" className="block text-xs font-medium text-muted mb-1">
-            Admin password
+            Password
           </label>
           <input
             id="admin-password"
@@ -100,7 +162,7 @@ function AdminLogin({ onSignedIn }) {
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full h-12 px-4 rounded-[6px] bg-white border border-input-edge text-ink text-base focus:outline-none focus:border-active-green focus:ring-2 focus:ring-neon/40"
+            className={inputClass}
           />
         </div>
         {error && <p className="text-sm text-red-700">{error}</p>}
@@ -112,7 +174,7 @@ function AdminLogin({ onSignedIn }) {
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
-    </div>
+    </AdminShell>
   );
 }
 
@@ -126,7 +188,7 @@ function AdminConsole({ onSignOut }) {
 
   const handleError = useCallback(
     (err) => {
-      if (err.status === 401) {
+      if (err.status === 401 || err.status === 403) {
         onSignOut();
         return;
       }

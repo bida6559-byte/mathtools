@@ -43,14 +43,3 @@ export function isValidQrSignature(ref, sig) {
   const given = Buffer.from(sig);
   return expected.length === given.length && crypto.timingSafeEqual(expected, given);
 }
-
-export function hashSecret(value) {
-  return crypto.createHmac('sha256', config.jwtSecret).update(value).digest('hex');
-}
-
-export function safeEqual(a, b) {
-  // Hash first so inputs of different lengths still compare in constant time.
-  const ha = crypto.createHash('sha256').update(String(a)).digest();
-  const hb = crypto.createHash('sha256').update(String(b)).digest();
-  return crypto.timingSafeEqual(ha, hb);
-}

@@ -11,16 +11,15 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "migrate": "node src/migrate.js"
+    "set-admin": "node scripts/set-admin.js",
+    "deploy-rules": "node scripts/deploy-rules.js"
   },
   "dependencies": {
     "cors": "^2.8.6",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",
+    "firebase-admin": "^14.5.1",
     "helmet": "^8.3.0",
-    "jsonwebtoken": "^9.0.3",
-    "nodemailer": "^10.6.3",
-    "pg": "^8.23.1",
     "zod": "^4.6.7"
   }
 }

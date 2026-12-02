@@ -8,6 +8,7 @@ import StepExpressCheckout from './components/StepExpressCheckout';
 import StepUssdProcessing from './components/StepUssdProcessing';
 import StepDigitalPass from './components/StepDigitalPass';
 import StepTicketReconcile from './components/StepTicketReconcile';
+import { firebaseConfigured, isRecoveryLink } from './lib/firebase';
 import { trackPageView, trackClick } from './utils/analyticsTracker';
 import { createOrder, fetchCatalog } from './lib/api';
 
@@ -35,7 +36,11 @@ export default function App() {
   const [catalog, setCatalog] = useState(null);
   const [catalogError, setCatalogError] = useState('');
   const [returnReference, setReturnReference] = useState(readReturnReference);
-  const [step, setStep] = useState(() => (readReturnReference() ? 3 : 1));
+  const [step, setStep] = useState(() => {
+    if (readReturnReference()) return 3; // back from Paystack
+    if (isRecoveryLink()) return 'reconcile'; // opened a pass-recovery email link
+    return 1;
+  });
   const [quantities, setQuantities] = useState({});
   const [buyer, setBuyer] = useState(EMPTY_BUYER);
   const [paymentMethod, setPaymentMethod] = useState('momo');
@@ -237,7 +242,7 @@ export default function App() {
             subtotal={subtotal}
             totalTickets={totalTickets}
             onProceed={handleProceedToCheckout}
-            reconciliationEnabled={catalog.reconciliationEnabled}
+            reconciliationEnabled={catalog.reconciliationEnabled && firebaseConfigured}
             onRecoverPass={() => {
               trackClick('Ticket Reconciliation Link');
               setStep('reconcile');

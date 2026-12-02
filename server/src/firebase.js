@@ -1,0 +1,40 @@
+import { applicationDefault, cert, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
+import { config } from './config.js';
+
+function appOptions() {
+  if (config.firebaseServiceAccount) {
+    const raw = config.firebaseServiceAccount;
+    // Accept the JSON as-is, or base64-encoded (easier to paste into env dashboards).
+    const json = raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8');
+    const serviceAccount = JSON.parse(json);
+    return { credential: cert(serviceAccount), projectId: serviceAccount.project_id };
+  }
+  if (config.usingEmulator) {
+    return { projectId: config.firebaseProjectId || 'demo-gpm' };
+  }
+  return { credential: applicationDefault(), projectId: config.firebaseProjectId };
+}
+
+const app = initializeApp(appOptions());
+
+export const db = getFirestore(app);
+db.settings({ ignoreUndefinedProperties: true });
+
+export const auth = getAuth(app);
+
+export const refs = {
+  event: () => db.doc('config/event'),
+  settings: () => db.doc('config/settings'),
+  tiers: () => db.collection('tiers'),
+  tier: (id) => db.collection('tiers').doc(id),
+  orders: () => db.collection('orders'),
+  order: (reference) => db.collection('orders').doc(reference),
+  passes: () => db.collection('passes'),
+  // Doc IDs can't contain "#", so "#TK-7KQ2M9X" is stored as "TK-7KQ2M9X".
+  pass: (refCode) => db.collection('passes').doc(refCode.replace(/^#/, '')),
+  analyticsSummary: () => db.doc('analytics/summary'),
+  analyticsEvents: () => db.collection('analyticsEvents'),
+  analyticsVisitors: () => db.collection('analyticsVisitors'),
+};

@@ -2,12 +2,13 @@ import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { query } from '../db.js';
+import { FieldValue } from 'firebase-admin/firestore';
+import { refs } from '../firebase.js';
 import { HttpError } from '../lib/errors.js';
 import {
   getEvent,
-  getSetting,
-  getTierStats,
+  getSettings,
+  getTiers,
   serializeEvent,
   serializePublicTier,
 } from '../services/catalog.js';
@@ -47,18 +48,14 @@ const analyticsLimiter = rateLimit({
 // ---- Event catalog ---------------------------------------------------------
 
 publicRouter.get('/event', async (_req, res) => {
-  const [event, tiers, reconciliationEnabled] = await Promise.all([
-    getEvent(),
-    getTierStats(),
-    getSetting('reconciliation_enabled', true),
-  ]);
+  const [event, tiers, settings] = await Promise.all([getEvent(), getTiers(), getSettings()]);
   res.set('Cache-Control', 'no-store');
   res.json({
     event: serializeEvent(event),
     tiers: tiers.map(serializePublicTier),
     serviceFeeRate: config.serviceFeeBps / 10_000,
     maxTicketsPerOrder: config.maxTicketsPerOrder,
-    reconciliationEnabled: reconciliationEnabled === true,
+    reconciliationEnabled: settings.reconciliationEnabled === true,
   });
 });
 
@@ -93,7 +90,7 @@ publicRouter.get('/orders/:reference', statusLimiter, async (req, res) => {
   const order = await refreshOrder(parsed.data);
   if (!order) throw new HttpError(404, 'Order not found.');
 
-  const passes = order.status === 'paid' ? await getPassesForOrder(order.id) : [];
+  const passes = order.status === 'paid' ? await getPassesForOrder(order) : [];
   res.set('Cache-Control', 'no-store');
   res.json(serializeOrderStatus(order, passes));
 });
@@ -116,25 +113,50 @@ export const CLICK_LABELS = new Set([
   'Ticket Reconciliation Link',
 ]);
 
+// Used as a Firestore doc ID, so keep it to safe characters.
+const visitorIdSchema = z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional();
+
 const analyticsSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('visit'),
     step: z.number().int().min(1).max(4),
-    visitorId: z.string().max(64).optional(),
+    visitorId: visitorIdSchema,
   }),
   z.object({
     type: z.literal('click'),
     label: z.string().refine((l) => CLICK_LABELS.has(l), 'Unknown click label'),
-    visitorId: z.string().max(64).optional(),
+    visitorId: visitorIdSchema,
   }),
 ]);
 
 publicRouter.post('/analytics', analyticsLimiter, async (req, res) => {
   const evt = analyticsSchema.parse(req.body);
   const label = evt.type === 'visit' ? VISIT_LABELS[evt.step] : evt.label;
-  await query(
-    'INSERT INTO analytics_events (type, label, step, visitor_id) VALUES ($1, $2, $3, $4)',
-    [evt.type, label, evt.type === 'visit' ? evt.step : null, evt.visitorId || null]
-  );
+
+  // A visitor counts as unique the first time their ID is seen.
+  let isNewVisitor = false;
+  if (evt.type === 'visit' && evt.visitorId) {
+    try {
+      await refs.analyticsVisitors().doc(evt.visitorId).create({ firstSeen: FieldValue.serverTimestamp() });
+      isNewVisitor = true;
+    } catch (err) {
+      if (err.code !== 6) throw err; // 6 = ALREADY_EXISTS
+    }
+  }
+
+  const inc = FieldValue.increment(1);
+  const summary =
+    evt.type === 'visit'
+      ? {
+          totalVisits: FieldValue.increment(evt.step === 1 ? 1 : 0),
+          uniqueVisitors: FieldValue.increment(isNewVisitor ? 1 : 0),
+          stepViews: { [`step${evt.step}`]: inc },
+        }
+      : { totalClicks: inc, clickCounts: { [label]: inc } };
+
+  await Promise.all([
+    refs.analyticsSummary().set(summary, { merge: true }),
+    refs.analyticsEvents().add({ type: evt.type, label, createdAt: FieldValue.serverTimestamp() }),
+  ]);
   res.status(204).end();
 });

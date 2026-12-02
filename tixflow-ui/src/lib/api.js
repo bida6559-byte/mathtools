@@ -1,3 +1,5 @@
+import { auth } from './firebase';
+
 const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/+$/, '');
 
 export class ApiError extends Error {
@@ -20,7 +22,12 @@ export async function apiFetch(path, { method = 'GET', body, token, keepalive } 
       keepalive,
     });
   } catch {
-    throw new ApiError('Cannot reach the server. Check your connection and try again.', 0);
+    throw new ApiError(
+      import.meta.env.DEV
+        ? `Cannot reach the API at ${API_URL}. Is the server running (cd server && npm run dev)?`
+        : 'Cannot reach the server. Check your connection and try again.',
+      0
+    );
   }
 
   if (res.status === 204) return null;
@@ -41,32 +48,23 @@ export const createOrder = ({ items, buyer, paymentMethod }) =>
 export const fetchOrder = (reference) =>
   apiFetch(`/api/orders/${encodeURIComponent(reference)}`);
 
-export const requestRecoveryCode = (email) =>
-  apiFetch('/api/recover/request', { method: 'POST', body: { email } });
-
-export const verifyRecoveryCode = (email, code) =>
-  apiFetch('/api/recover/verify', { method: 'POST', body: { email, code } });
+/** Exchanges a Firebase email-link sign-in (proof of inbox ownership) for that email's passes. */
+export const recoverPasses = (idToken) =>
+  apiFetch('/api/recover/passes', { method: 'POST', token: idToken });
 
 // ---- Admin -----------------------------------------------------------------
+// The signed-in Firebase user's ID token is sent on every call; the API checks
+// it and requires the { admin: true } custom claim.
 
-const TOKEN_KEY = 'gpm_admin_token';
-
-export const adminSession = {
-  get: () => sessionStorage.getItem(TOKEN_KEY),
-  set: (token) => sessionStorage.setItem(TOKEN_KEY, token),
-  clear: () => sessionStorage.removeItem(TOKEN_KEY),
-};
-
-export async function adminLogin(password) {
-  const { token } = await apiFetch('/api/admin/login', { method: 'POST', body: { password } });
-  adminSession.set(token);
-  return token;
+async function admin(path, options = {}) {
+  const user = auth?.currentUser;
+  if (!user) throw new ApiError('Please sign in.', 401);
+  const token = await user.getIdToken();
+  return apiFetch(`/api/admin${path}`, { ...options, token });
 }
 
-const admin = (path, options = {}) =>
-  apiFetch(`/api/admin${path}`, { ...options, token: adminSession.get() });
-
 export const adminApi = {
+  me: () => admin('/me'),
   dashboard: () => admin('/dashboard'),
   updateEvent: (event) => admin('/event', { method: 'PUT', body: event }),
   updateTier: (id, patch) =>

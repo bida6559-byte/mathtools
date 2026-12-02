@@ -1,210 +1,187 @@
-# Deploying GPM Dinner Tickets on Render
+# Deploying GPM Dinner Tickets (Render + Firebase)
 
-This repo contains two apps:
-
-| Folder | What it is | Render service |
+| Piece | What it is | Where it runs |
 |---|---|---|
-| `server/` | Express API. Handles Paystack payments, issues passes, recovers passes, admin, gate check-in, analytics. | **Web Service** `gpm-api` |
-| `tixflow-ui/` | Vite + React ticket page (`/`) and admin console (`/admin`) | **Static Site** `gpm-tickets` |
-| — | PostgreSQL database | **Postgres** `gpm-db` |
+| `server/` | Express API. Handles Paystack payments, issues passes, admin, gate check-in, analytics. | Render **Web Service** `gpm-api` |
+| `tixflow-ui/` | Vite + React ticket page (`/`) and admin console (`/admin`) | Render **Static Site** `gpm-tickets` |
+| Firestore | All data: event, tiers, orders, passes, analytics | Firebase project `dinner-celebrations` |
+| Firebase Auth | Admin sign-in (email + password) and buyer pass recovery (email link) | Firebase project `dinner-celebrations` |
 
-`render.yaml` at the repo root is a Render **Blueprint**. It creates all three services and wires them together.
-
----
-
-## 1. How a purchase works (and why the browser can't cheat)
-
-```
-Buyer's browser            GPM API (Render)                Paystack
-───────────────            ────────────────                ────────
-POST /api/orders  ───────▶ looks up prices in Postgres,
-{tierId: qty, buyer}       checks capacity (row lock),
-                           computes fee + total,
-                           saves order "pending"   ──────▶ /transaction/initialize
-                  ◀─────── authorization_url        ◀──────
-redirect to Paystack checkout ─────────────────────────────▶ buyer pays (MoMo / card)
-                                                   ◀────── webhook charge.success
-                           verifies HMAC signature,         (signed)
-                           re-verifies via /transaction/verify,
-                           checks amount + currency match,
-                           marks order paid, creates passes
-◀── Paystack redirects to /?reference=…
-GET /api/orders/:ref ────▶ (verifies with Paystack again if still pending)
-                  ◀─────── status + passes (signed QR payloads)
-```
-
-What the browser **cannot** do any more:
-
-- **Set a price or total.** It only sends tier IDs and quantities. The server prices the order from the database and charges exactly that amount.
-- **Create passes.** Passes are created only after Paystack confirms a payment *and* the paid amount matches the order. An underpaid transaction is marked `failed` and no passes are issued.
-- **Forge a pass.** Reference codes are random (`#TK-7KQ2M9X`). Each QR code carries an HMAC signature the gate scanner checks on the server.
-- **Check itself in or edit config.** Every admin endpoint needs a signed admin token, issued after a password login.
-- **Oversell.** Tier rows are locked while an order is created. Unpaid orders hold their tickets for `RESERVATION_MINUTES` (30 by default).
-- **Look up someone else's passes by email.** Recovery needs a 6-digit code sent to that inbox. Codes are single-use, expire after 10 minutes, and allow at most 5 attempts.
+`render.yaml` is a Render **Blueprint** that creates both Render services. `firestore.rules`, `firebase.json` and `.firebaserc` configure Firebase.
 
 ---
 
-## 2. Before you start
+## 1. How it fits together (and why the browser can't cheat)
 
-You need:
+```
+Browser ──(only Firebase Auth)──▶ Firebase Auth
+   │
+   └──▶ GPM API (Render) ──Admin SDK──▶ Firestore      ◀── rules: deny ALL browser access
+              │
+              └──▶ Paystack (initialize / verify)  ◀── signed webhook back to the API
+```
 
-1. **A GitHub account.** Render deploys from a Git repository.
-2. **A Render account** at <https://render.com>. Sign up with GitHub.
-3. **A Paystack business account for Ghana** that can accept GHS. Your **test secret key** (`sk_test_…`) is under *Paystack Dashboard → Settings → API Keys & Webhooks*.
-4. **SMTP credentials** for pass-recovery emails, from any provider: Brevo (free tier), Resend, Mailgun, Zoho, or a Gmail App Password. Without SMTP the API still runs, but pass recovery returns "temporarily unavailable" in production.
+- **The browser never touches Firestore.** `firestore.rules` denies every read and write. Only the API, using the service-account key, can read or change data. So the public web config (API key and similar) can't be used to read buyer details or edit orders.
+- **The server sets every price.** The browser sends tier IDs and quantities only. The API prices the order from Firestore inside a transaction, which also stops two buyers taking the last seat.
+- **Passes appear only after verified payment.** The API checks the Paystack webhook signature, re-verifies the transaction with Paystack, and requires the amount and currency to match the order before creating passes.
+- **Passes can't be forged.** Codes are random (`#TK-7KQ2M9X`), and each QR code carries an HMAC signature that the gate scanner checks on the server.
+- **Only flagged admins get in.** Admin endpoints need a Firebase ID token whose account has the custom claim `admin: true`, which you grant with a script. Any other signed-in user gets `403`.
+- **Pass recovery proves inbox ownership.** The buyer receives a Firebase sign-in link at the checkout email, and the API only returns passes bought with that verified address.
+
+---
+
+## 2. Firebase setup (one time, in the Firebase Console)
+
+Use project **dinner-celebrations**.
+
+### 2a. Firestore
+1. **Build → Firestore Database → Create database.**
+2. Choose **Production mode**.
+3. Choose location **`europe-west3` (Frankfurt)**, the same region as the Render API, for fast queries. **You cannot change this later.**
+4. Open the **Rules** tab, replace the contents with [`firestore.rules`](firestore.rules) (deny all), and click **Publish**.
+   (Or from this folder: `npx firebase-tools login`, then `npx firebase-tools deploy --only firestore:rules`.)
+
+You don't need to create any collections. The API creates the event, tiers and settings on first boot.
+
+### 2b. Authentication
+1. **Build → Authentication → Get started.**
+2. **Sign-in method → Email/Password → Enable.** Also switch on **Email link (passwordless sign-in)** in the same dialog. Save.
+3. **Settings → Authorized domains:** `localhost` is there already. After deploying, add your ticket-site domain (e.g. `gpm-tickets.onrender.com`). Without it, recovery links fail with `auth/unauthorized-continue-uri`.
+4. Optional: **Templates → Email address sign-in** lets you change the sender name and wording of the recovery email.
+
+### 2c. Service account key (for the API)
+1. **Project settings (gear) → Service accounts → Generate new private key.** A JSON file downloads.
+2. **Treat it like a password.** Never commit it; `.gitignore` already blocks common key filenames. Store it outside the repo.
+3. Convert it to one line of base64 for pasting into env settings (PowerShell):
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\path\to\key.json")) | Set-Clipboard
+   ```
+   That value is your `FIREBASE_SERVICE_ACCOUNT`. Pasting the raw JSON on a single line also works.
+
+### 2d. Create your admin account
+1. **Authentication → Users → Add user:** enter your email and a strong password.
+2. Grant the admin flag from your computer (needs `server/.env`, see section 7):
+   ```powershell
+   cd server
+   npm run set-admin -- you@example.com
+   ```
+   To remove access later, run `npm run set-admin -- you@example.com --revoke`. Repeat for each gate staff member.
 
 ---
 
 ## 3. Push the code to GitHub
 
-From the `gpm` folder (it is not a git repo yet):
+From the `gpm` folder:
 
 ```bash
 git init
 git add .
-git commit -m "GPM tickets: frontend + Express API"
+git status            # check: no .env, no service-account JSON
+git commit -m "GPM tickets: frontend + Express API on Firebase"
 gh repo create gpm-tickets --private --source . --push
 ```
 
-(Without the `gh` CLI, create an empty **private** repo on github.com, then `git remote add origin <url>` and `git push -u origin main`.)
-
-> Check `git status` before committing. `.env` files are ignored, but `tixflow-ui/src/assets/` contains two WhatsApp screenshots you may not want in the repo.
+> `tixflow-ui/src/assets/` contains two WhatsApp screenshots you may not want in the repo.
 
 ---
 
-## 4. Create everything with the Blueprint
+## 4. Deploy on Render with the Blueprint
 
-1. In Render: **New → Blueprint**, connect GitHub, and select the `gpm-tickets` repo.
-2. Render reads `render.yaml` and shows `gpm-db`, `gpm-api` and `gpm-tickets`. It asks for the `sync: false` values:
+1. Render → **New → Blueprint** → connect GitHub → select the repo.
+2. Fill in the prompted values:
 
    | Variable | Service | Value |
    |---|---|---|
+   | `FIREBASE_SERVICE_ACCOUNT` | gpm-api | the base64 string from 2c |
    | `PAYSTACK_SECRET_KEY` | gpm-api | `sk_test_…` for now |
    | `FRONTEND_URL` | gpm-api | `https://gpm-tickets.onrender.com` (best guess; fix in step 5) |
-   | `ADMIN_PASSWORD` | gpm-api | a long passphrase, **32+ characters** (the API refuses to start otherwise) |
-   | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `MAIL_FROM` | gpm-api | from your email provider, e.g. `smtp-relay.brevo.com`, `MAIL_FROM="GPM Dinner <tickets@yourdomain>"` |
    | `VITE_API_URL` | gpm-tickets | `https://gpm-api.onrender.com` (best guess; fix in step 5) |
 
-   `JWT_SECRET` and `QR_SIGNING_SECRET` are generated automatically. `DATABASE_URL` is filled in from `gpm-db`.
-3. Click **Apply**. The first deploy takes a few minutes. On boot the API creates its tables and seeds the event and the three tiers (Early Bird, Regular, VIP). It seeds no buyers.
+   | `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID` | gpm-tickets | from Firebase → Project settings → Your apps → Web app (same values as `tixflow-ui/.env.local`) |
 
----
+   `QR_SIGNING_SECRET` is generated for you.
+3. Click **Apply** and wait for both services to go live.
 
 ## 5. Fix the URLs
 
-Render appends a suffix when a name is taken, so check the real URLs at the top of each service page:
+Render adds a suffix if a name is taken. Check the real URLs at the top of each service page:
 
-- **gpm-api**, e.g. `https://gpm-api-x1y2.onrender.com`. Open `…/healthz`; it should show `{"ok":true}`.
-- **gpm-tickets**, e.g. `https://gpm-tickets-ab12.onrender.com`.
-
-If either differs from what you entered:
-
-1. **gpm-api → Environment** → set `FRONTEND_URL` to the real ticket-site URL (no trailing slash). Save; it redeploys.
-   - This is also where Paystack sends buyers back after paying, and the only browser origin the API accepts (CORS).
-   - To allow more origins (a custom domain plus the onrender URL), comma-separate them. The **first** one is used for the Paystack redirect.
-2. **gpm-tickets → Environment** → set `VITE_API_URL` to the real API URL. Then **Manual Deploy → Clear build cache & deploy**. Vite bakes this value in at build time, so a plain restart does nothing.
-
----
+1. Open `https://<gpm-api URL>/healthz`. It should show `{"ok":true}`. If the API failed instead, see **Logs**; a missing variable is named there.
+2. **gpm-api → Environment:** set `FRONTEND_URL` to the real ticket-site URL (no trailing slash). Paystack sends buyers back here, and it is the only origin allowed to call the API. For extra origins, comma-separate them; the first is used for the Paystack redirect.
+3. **gpm-tickets → Environment:** set `VITE_API_URL` to the real API URL, then **Manual Deploy → Clear build cache & deploy**. It's baked in at build time.
+4. **Firebase → Authentication → Settings → Authorized domains:** add the ticket-site domain.
 
 ## 6. Connect Paystack
 
-In **Paystack Dashboard → Settings → API Keys & Webhooks** (Test mode):
-
-- **Test Webhook URL:** `https://<your-api>.onrender.com/api/paystack/webhook`
-- **Test Callback URL:** leave blank. The API sets the callback on each transaction from `FRONTEND_URL`.
-
-The webhook is not strictly required, because the ticket page also checks the order with Paystack when the buyer returns. It does cover buyers who pay and then close the tab, so set it.
-
----
+**Paystack Dashboard → Settings → API Keys & Webhooks** (Test mode):
+- **Test Webhook URL:** `https://<gpm-api URL>/api/paystack/webhook`
+- **Callback URL:** leave blank. The API sets it on each transaction from `FRONTEND_URL`.
 
 ## 7. Test end to end (test mode)
 
-1. Open the ticket site, pick tickets, fill in details, and choose **Mobile Money** or **Card**.
-2. You are sent to Paystack's checkout. Use Paystack's test details from <https://paystack.com/docs/payments/test-payments/>. For cards, the usual one is `4084 0840 8408 4081`, any future expiry, CVV `408`, PIN `0000`, OTP `123456`.
-3. Paystack redirects back to the site. The "Confirming your payment" screen switches to your passes within a few seconds.
-4. Open `https://<ticket-site>/admin` and sign in with `ADMIN_PASSWORD`:
-   - **Buyers / Overview** list the new passes, with the payment method Paystack reported.
-   - **QR Scan:** scan the pass from another phone, or type its code. A second scan shows *Already checked in*.
-   - **Config:** change a price and click **Save Changes**. Reload the ticket page to see the new price; the next order is charged at it.
-5. Check the logs (**gpm-api → Logs**). Each webhook logs `[webhook] charge.success GPM-… → order paid`.
-
-Things worth trying deliberately:
-- Ask for more tickets than are left. You get "Only N … ticket(s) left".
-- Edit the request in DevTools to change prices. The amount on Paystack's page does not change.
-- Paste a made-up `{"ref":"#TK-AAAAAAA","sig":"x"}` into the scanner. It is rejected.
+1. Buy tickets on the site and pay with Paystack's test details (<https://paystack.com/docs/payments/test-payments/>; the usual test card is `4084 0840 8408 4081`, CVV `408`, PIN `0000`, OTP `123456`).
+2. You come back to "Confirming your payment", then your passes appear.
+3. In **Firebase → Firestore**, you can see the order in `orders` and the passes in `passes`.
+4. Open `/admin` and sign in with your Firebase admin account. Check **Buyers**, run a **QR Scan** (a second scan shows *Already checked in*), and use **Config → Save Changes**.
+5. Click **Lost your pass?** on the ticket page, enter the checkout email, and open the emailed link on the same device. Your passes load.
 
 ---
 
 ## 8. Going live
 
-1. In Paystack, complete business verification and switch to **Live**.
-2. **gpm-api → Environment:** set `PAYSTACK_SECRET_KEY` to `sk_live_…`.
-3. In Paystack **Live** settings, set the **Live Webhook URL** to the same `/api/paystack/webhook` URL.
-4. **Upgrade plans for the event window:**
-   - `gpm-api` → **Starter** (about $7/mo). Free instances sleep after 15 minutes idle and take about a minute to wake. The first buyer or webhook after a quiet spell will be slow, and Paystack retries webhooks that time out.
-   - `gpm-db` → **Basic-256mb** (about $6/mo). Free Postgres databases are **deleted 30 days after creation**, and they have no backups.
-   - To change plans, edit `plan:` in `render.yaml` and push, or use each service's **Settings → Instance Type**.
-5. Optional: add a custom domain (e.g. `tickets.yourdomain.com`) under **gpm-tickets → Settings → Custom Domains**. Then add it to `FRONTEND_URL` as the **first** entry.
-
-> Do not change `QR_SIGNING_SECRET` after selling tickets. Every QR code already issued would fail the signature check. Typed reference codes would still work.
+1. Finish Paystack business verification, then set gpm-api `PAYSTACK_SECRET_KEY` to `sk_live_…`. Set the **Live Webhook URL** to the same `/api/paystack/webhook`.
+2. Upgrade **gpm-api to Starter** (about $7/mo) for the sales period. Free instances sleep after 15 minutes and take about a minute to wake.
+3. **Firebase plan:** the free Spark plan's daily Firestore quotas comfortably cover a dinner of a few hundred guests. Check **Firestore → Usage** during peak sales. Email-link sign-ins also have a daily quota on Spark; see **Authentication → Usage**. Switch to Blaze (pay as you go, with a budget alert) if you get close to either.
+4. **Never change `QR_SIGNING_SECRET`** after selling tickets, or every QR code already issued stops verifying.
 
 ---
 
-## 9. Deploying changes
+## 9. Running locally
 
-Push to the branch Render tracks (default `main`) and both services redeploy automatically. Schema changes go in `server/src/schema.sql`. It runs on every boot and must stay idempotent (`CREATE … IF NOT EXISTS`, `ALTER TABLE … ADD COLUMN IF NOT EXISTS`).
-
----
-
-## 10. Running locally
-
-```bash
+```powershell
 # API
 cd server
-cp .env.example .env      # fill DATABASE_URL (any Postgres 14+), PAYSTACK_SECRET_KEY=sk_test_…, secrets
+copy .env.example .env     # fill FIREBASE_SERVICE_ACCOUNT, PAYSTACK_SECRET_KEY (sk_test_), QR_SIGNING_SECRET
 npm install
-npm run dev               # http://localhost:4000
+npm run dev                # http://localhost:4000/healthz
 
 # Frontend (second terminal)
 cd tixflow-ui
-cp .env.example .env.local   # VITE_API_URL=http://localhost:4000
-npm install
-npm run dev               # http://localhost:5173  and  /admin
+npm install                # .env.local already has the Firebase config + VITE_API_URL
+npm run dev                # http://localhost:5173  and  /admin
 ```
 
-For local webhooks, expose the API with a tunnel (e.g. `cloudflared tunnel --url http://localhost:4000`) and set that URL as Paystack's test webhook. Otherwise payments still confirm when you come back to the page. Without SMTP locally, recovery codes are printed in the API console.
+Local runs use your **real** Firestore project. If you want separate test data, create a second Firebase project, or run the emulators: `npx firebase-tools emulators:start --only firestore,auth` (needs Java), then set `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080`, `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099` and `FIREBASE_PROJECT_ID=dinner-celebrations` in `server/.env`.
+
+Paystack can't reach localhost for webhooks. That's fine, because the payment is still confirmed when you return to the page.
 
 ---
 
-## 11. Troubleshooting
+## 10. Troubleshooting
 
-| Symptom | Likely cause |
+| Symptom | Cause / fix |
 |---|---|
-| Ticket page says "Cannot reach the server" | `VITE_API_URL` is wrong, or wasn't set before the last build (rebuild with cleared cache). It can also be a free API instance waking up; wait about a minute. |
-| Browser console shows a CORS error | `FRONTEND_URL` on the API doesn't exactly match the site's origin (scheme + host, no trailing slash). |
-| API fails to start: "Missing required environment variable" | Set that variable in gpm-api → Environment. |
-| API fails to start: "must be at least 32 characters" | `ADMIN_PASSWORD` (or a secret) is too short. |
-| Paid but stuck on "Confirming your payment" | Tap **Check again**. If it stays pending, look up the reference in Paystack → Transactions and in gpm-api logs. Admins can list orders with `GET /api/admin/orders?status=pending` (Bearer token). |
-| Webhook shows 401 in Paystack's logs | The webhook was sent with a different key than `PAYSTACK_SECRET_KEY`, e.g. a live event hitting a test key. |
-| Pass recovery: "temporarily unavailable" | SMTP variables aren't set on gpm-api. |
+| API won't start: `Missing Firebase credentials` | `FIREBASE_SERVICE_ACCOUNT` isn't set |
+| API won't start: `Unexpected token` / JSON error | The service-account value got mangled. Use the base64 form. |
+| API: `PERMISSION_DENIED` / `NOT_FOUND` from Firestore | The Firestore database wasn't created yet, or the key belongs to a different project |
+| "Cannot reach the server" on the site | Wrong `VITE_API_URL`, or it was set after the last build (clear cache and redeploy). A free API may also be waking up. |
+| CORS error in the browser console | `FRONTEND_URL` doesn't exactly match the site origin |
+| Admin: "does not have admin access" | Run `npm run set-admin -- <email>`, then sign out and back in |
+| Recovery: `auth/unauthorized-continue-uri` | Add the site domain under Authentication → Authorized domains |
+| Recovery: `auth/operation-not-allowed` | Turn on **Email link (passwordless sign-in)** under Email/Password |
+| Paid but stuck on "Confirming" | Tap **Check again**. Look up the reference in Paystack and in `orders` in Firestore, and check gpm-api logs for `[webhook]` lines. |
 
 ---
 
-## Appendix: API reference
+## Appendix: data model (Firestore)
 
-Public (CORS-restricted to `FRONTEND_URL`):
+| Path | Contents |
+|---|---|
+| `config/event` | title, subtitle, date, venue, currency, … |
+| `config/settings` | `reconciliationEnabled` |
+| `tiers/{id}` | name, `pricePesewas`, capacity, `sold`, `soldOut`, `reservations{orderRef: {quantity, expiresAt}}` |
+| `orders/{reference}` | buyer details, items, totals in pesewas, `status` pending/paid/failed, `passRefs` |
+| `passes/{TK-XXXXXXX}` | refCode, orderReference, tier, attendee, email, phone, paymentLabel, `checkedInAt` |
+| `analytics/summary`, `analyticsEvents`, `analyticsVisitors` | funnel counters and recent activity |
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/healthz` | Liveness and database check |
-| GET | `/api/event` | Event details, tiers with live availability, fee rate, recovery flag |
-| POST | `/api/orders` | `{items:{tierId:qty}, buyer:{fullName,phone,email,membership}, paymentMethod:'momo'\|'card'}` → `{reference, authorizationUrl, total}` |
-| GET | `/api/orders/:reference` | Order status. Verifies with Paystack if pending; includes passes once paid |
-| POST | `/api/recover/request` | `{email}` → emails a 6-digit code if that email has paid orders |
-| POST | `/api/recover/verify` | `{email, code}` → `{passes}` |
-| POST | `/api/analytics` | `{type:'visit', step}` or `{type:'click', label}` (allow-listed labels) |
-| POST | `/api/paystack/webhook` | Paystack only (HMAC-SHA512 signature required) |
-
-Admin (send `Authorization: Bearer <token>` from `POST /api/admin/login {password}`; tokens last 12 h):
-
-`GET /api/admin/dashboard` · `GET /api/admin/orders?status=` · `PUT /api/admin/event` · `POST /api/admin/tiers` · `PUT /api/admin/tiers/:id` · `PUT /api/admin/settings` · `POST /api/admin/checkin {code}` · `GET|DELETE /api/admin/analytics`
+API endpoints: `GET /api/event` · `POST /api/orders` · `GET /api/orders/:ref` · `POST /api/recover/passes` (Firebase ID token) · `POST /api/analytics` · `POST /api/paystack/webhook` · admin (Firebase ID token with `admin` claim): `/api/admin/me`, `dashboard`, `orders`, `event`, `tiers`, `settings`, `checkin`, `analytics`.

@@ -1,10 +1,9 @@
 import { createApp } from './app.js';
 import { config } from './config.js';
-import { pool } from './db.js';
-import { runMigrations } from './migrate.js';
+import { ensureSeedData } from './seed.js';
 
 async function main() {
-  await runMigrations();
+  await ensureSeedData();
 
   const app = createApp();
   const server = app.listen(config.port, () => {
@@ -14,9 +13,7 @@ async function main() {
 
   const shutdown = (signal) => {
     console.log(`${signal} received, shutting down`);
-    server.close(() => {
-      pool.end().finally(() => process.exit(0));
-    });
+    server.close(() => process.exit(0));
     setTimeout(() => process.exit(1), 10_000).unref();
   };
   process.on('SIGTERM', shutdown);

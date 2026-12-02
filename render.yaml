@@ -1,0 +1,71 @@
+# Render Blueprint — creates the database, the API and the ticket site in one go.
+# Render dashboard → New → Blueprint → pick this repo.
+# Values marked `sync: false` are prompted for on first creation.
+
+databases:
+  - name: gpm-db
+    databaseName: gpm
+    user: gpm
+    region: frankfurt         # closest Render region to Ghana
+    plan: free                # free DBs expire 30 days after creation — use basic-256mb for the live event
+    ipAllowList: []           # no public access; only Render services in this account can connect
+
+services:
+  # ---- Express API ---------------------------------------------------------
+  - type: web
+    name: gpm-api
+    runtime: node
+    region: frankfurt
+    plan: free                # sleeps after 15 min idle (~1 min cold start); starter recommended near the event
+    rootDir: server
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: gpm-db
+          property: connectionString
+      - key: PAYSTACK_SECRET_KEY
+        sync: false            # sk_test_... first, sk_live_... when going live
+      - key: FRONTEND_URL
+        sync: false            # e.g. https://gpm-tickets.onrender.com
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: QR_SIGNING_SECRET
+        generateValue: true    # never change after passes are issued, or old QR codes stop verifying
+      - key: SERVICE_FEE_BPS
+        value: "500"
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+
+  # ---- Ticket site + admin console (static Vite build) ----------------------
+  - type: web
+    name: gpm-tickets
+    runtime: static
+    rootDir: tixflow-ui
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    routes:
+      - type: rewrite
+        source: /admin
+        destination: /admin/index.html
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+    envVars:
+      - key: VITE_API_URL
+        sync: false            # e.g. https://gpm-api.onrender.com  (baked in at build time)

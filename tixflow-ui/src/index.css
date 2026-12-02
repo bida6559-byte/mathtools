@@ -1,0 +1,70 @@
+:root {
+  /* Brand */
+  --color-forest: #122314;
+  --color-ink: #273f2b;
+  --color-moss: #3e5b43;
+
+  /* Accent */
+  --color-neon: #68ef3f;
+  --color-neon-hover: #32d200;
+  --color-active-green: #26a200;
+  --color-mint: #e7f9dd;
+  --color-award-pill: #caf1b1;
+  --color-award-wash: #dfffcb;
+
+  /* Neutral */
+  --color-black: #000000;
+  --color-body: #30322a;
+  --color-muted: #7e8371;
+  --color-sage: #b7bda5;
+  --color-rule: #d9deca;
+  --color-cool-rule: #dcdfe3;
+  --color-paper: #f2f5eb;
+  --color-white: #ffffff;
+  --color-input-edge: #dde1e7;
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    overflow-x: hidden;
+    width: 100%;
+    touch-action: manipulation;
+  }
+
+  body {
+    font-family: "Aeonik", "Inter", Arial, sans-serif;
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+  }
+}
+
+@layer utilities {
+  .ticket-notch-left,
+  .ticket-notch-right {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-radius: 9999px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 10;
+  }
+
+  .ticket-notch-left {
+    left: -12px;
+  }
+
+  .ticket-notch-right {
+    right: -12px;
+  }
+
+  .font-details,
+  .font-details * {
+    font-family: "Agrave Pro", "Aeonik", "Inter", sans-serif;
+  }
+}

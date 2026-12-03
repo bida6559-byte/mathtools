@@ -7,9 +7,11 @@ import { asDate, toGhs } from '../lib/format.js';
 import { describePayment, initializeTransaction, verifyTransaction } from '../lib/paystack.js';
 import { reservationWindowMs, withAvailability } from './catalog.js';
 
+// 'any' (the default) leaves the choice to Paystack's checkout page.
 const CHANNELS = {
   momo: ['mobile_money'],
   card: ['card'],
+  any: undefined,
 };
 
 /** Builds the variadic (field, value, field, value, ...) args for update() on a tier. */

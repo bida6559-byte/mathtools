@@ -3,9 +3,6 @@ import {
   Clock,
   ChevronDown,
   ChevronUp,
-  Smartphone,
-  CreditCard,
-  Lock,
 } from 'lucide-react';
 
 export default function StepExpressCheckout({
@@ -18,8 +15,6 @@ export default function StepExpressCheckout({
   timerFormatted,
   buyer,
   onBuyerChange,
-  paymentMethod,
-  onPaymentMethodChange,
   submitting,
   onSubmitPayment,
 }) {
@@ -207,42 +202,6 @@ export default function StepExpressCheckout({
         </div>
       </section>
 
-      {/* Payment Method Switcher */}
-      <section className="rounded-inner-panel bg-white border border-rule p-3 sm:p-4 space-y-3.5 shadow-culture-card">
-        <h2 className="text-base font-semibold text-ink">Payment Method</h2>
-
-        <div className="grid grid-cols-2 gap-2.5">
-          {[
-            { id: 'momo', label: 'Mobile Money', Icon: Smartphone },
-            { id: 'card', label: 'Card', Icon: CreditCard },
-          ].map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onPaymentMethodChange(id)}
-              aria-pressed={paymentMethod === id}
-              className={`flex items-center justify-center gap-2 h-12 px-3 rounded-inner-panel border text-sm font-medium transition-all ${
-                paymentMethod === id
-                  ? 'bg-forest text-white border-forest'
-                  : 'bg-paper text-ink border-rule hover:border-sage'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
-
-        <p className="flex items-start gap-2 text-xs text-muted leading-relaxed">
-          <Lock className="w-3.5 h-3.5 mt-0.5 shrink-0 text-active-green" />
-          <span>
-            {paymentMethod === 'momo'
-              ? 'You will choose your network (MTN, Telecel, AirtelTigo) and approve the prompt on Paystack’s secure checkout.'
-              : 'You will enter your card details on Paystack’s secure checkout. We never see or store your card.'}
-          </span>
-        </p>
-      </section>
-
       {/* Pay CTA */}
       <div>
         <button
@@ -256,6 +215,9 @@ export default function StepExpressCheckout({
               : `Pay ${event.currency} ${total.toFixed(2)}`}
           </span>
         </button>
+        <p className="mt-2 text-center text-xs text-muted">
+          Pay with Mobile Money or card on Paystack&apos;s secure page.
+        </p>
       </div>
     </form>
   );

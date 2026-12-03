@@ -1,7 +1,9 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { Ticket, WifiOff } from 'lucide-react';
 import { useReservationTimer } from './hooks/useReservationTimer';
 import { useOrderStatus } from './hooks/useOrderStatus';
 import TopNavbar from './components/TopNavbar';
+import SplashScreen from './components/SplashScreen';
 import ToastBanner from './components/ToastBanner';
 import StepTicketSelect from './components/StepTicketSelect';
 import StepExpressCheckout from './components/StepExpressCheckout';
@@ -10,7 +12,15 @@ import StepDigitalPass from './components/StepDigitalPass';
 import StepTicketReconcile from './components/StepTicketReconcile';
 import { firebaseConfigured, isRecoveryLink } from './lib/firebase';
 import { trackPageView, trackClick } from './utils/analyticsTracker';
-import { createOrder, fetchCatalog } from './lib/api';
+import { createOrder } from './lib/api';
+import { refreshCatalog, useCatalogSync } from './lib/syncEngine';
+import {
+  clearPendingOrder,
+  loadPendingOrder,
+  loadSavedPasses,
+  savePasses,
+  savePendingOrder,
+} from './lib/offlineStore';
 
 const EMPTY_BUYER = {
   fullName: '',
@@ -18,6 +28,10 @@ const EMPTY_BUYER = {
   email: '',
   membership: 'member',
 };
+
+// A checkout started on this device within this window is resumed on reopen
+// (e.g. the buyer paid on Paystack, then closed the tab before returning).
+const RESUME_PENDING_MS = 15 * 60 * 1000;
 
 /** Paystack sends buyers back to `/?trxref=...&reference=...`. */
 function readReturnReference() {
@@ -33,8 +47,8 @@ function clearReturnParams() {
 }
 
 export default function App() {
-  const [catalog, setCatalog] = useState(null);
-  const [catalogError, setCatalogError] = useState('');
+  const { catalog, error: catalogError, online } = useCatalogSync();
+  const [retrying, setRetrying] = useState(false);
   const [returnReference, setReturnReference] = useState(readReturnReference);
   const [step, setStep] = useState(() => {
     if (readReturnReference()) return 3; // back from Paystack
@@ -43,42 +57,47 @@ export default function App() {
   });
   const [quantities, setQuantities] = useState({});
   const [buyer, setBuyer] = useState(EMPTY_BUYER);
-  const [paymentMethod, setPaymentMethod] = useState('momo');
   const [submitting, setSubmitting] = useState(false);
   const [issuedPasses, setIssuedPasses] = useState([]);
+  const [savedPasses, setSavedPasses] = useState([]);
   const [toast, setToast] = useState(null);
+  const quantitiesInitialised = useRef(false);
 
   const showToast = useCallback((message, type = 'info') => {
     setToast({ message, type, id: Date.now() });
   }, []);
 
-  const loadCatalog = useCallback(async () => {
-    try {
-      const data = await fetchCatalog();
-      setCatalog(data);
-      setCatalogError('');
-      return data;
-    } catch (err) {
-      setCatalogError(err.message);
-      return null;
-    }
+  // Passes bought or recovered on this device, kept in IndexedDB for offline use.
+  useEffect(() => {
+    loadSavedPasses().then(setSavedPasses);
   }, []);
 
-  useEffect(() => {
-    loadCatalog().then((data) => {
-      if (!data) return;
-      setQuantities((prev) => {
-        if (Object.keys(prev).length) return prev;
-        const firstOnSale = data.tiers.find((t) => !t.soldOut);
-        return firstOnSale ? { [firstOnSale.id]: 1 } : {};
-      });
-    });
+  const rememberPasses = useCallback((passes) => {
+    if (!passes?.length) return;
+    savePasses(passes).then(() => loadSavedPasses().then(setSavedPasses));
+  }, []);
 
-    // Picks up admin changes (prices, sold-out, recovery toggle) when the tab regains focus.
-    const onFocus = () => loadCatalog();
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [loadCatalog]);
+  // Resume a checkout from this device if the buyer closed the tab mid-payment.
+  useEffect(() => {
+    if (readReturnReference() || isRecoveryLink()) return;
+    loadPendingOrder().then((pending) => {
+      if (!pending?.reference) return;
+      if (Date.now() - pending.createdAt > RESUME_PENDING_MS) {
+        clearPendingOrder();
+        return;
+      }
+      setReturnReference(pending.reference);
+      setStep((current) => (current === 1 ? 3 : current));
+    });
+  }, []);
+
+  // Pre-select one ticket of the first tier on sale, once.
+  useEffect(() => {
+    if (!catalog || quantitiesInitialised.current) return;
+    quantitiesInitialised.current = true;
+    const firstOnSale = catalog.tiers.find((t) => !t.soldOut);
+    if (firstOnSale) setQuantities((prev) => (Object.keys(prev).length ? prev : { [firstOnSale.id]: 1 }));
+  }, [catalog]);
 
   useEffect(() => {
     trackPageView(step);
@@ -126,6 +145,7 @@ export default function App() {
       showToast('Please select at least 1 ticket to continue', 'error');
       return;
     }
+    refreshCatalog(); // make sure checkout shows current prices
     setStep(2);
   };
 
@@ -139,16 +159,19 @@ export default function App() {
   const handlePaid = useCallback(
     (order) => {
       setIssuedPasses(order.passes);
+      rememberPasses(order.passes);
+      clearPendingOrder();
       setReturnReference(null);
       clearReturnParams();
       setStep(4);
       showToast('Payment confirmed — your passes are ready!', 'success');
     },
-    [showToast]
+    [showToast, rememberPasses]
   );
 
   const handlePaymentFailed = useCallback(
     (order) => {
+      clearPendingOrder();
       setReturnReference(null);
       clearReturnParams();
       setStep(1);
@@ -158,9 +181,9 @@ export default function App() {
           : 'We could not find that order. Please start again.',
         'error'
       );
-      loadCatalog();
+      refreshCatalog();
     },
-    [showToast, loadCatalog]
+    [showToast]
   );
 
   const {
@@ -178,17 +201,37 @@ export default function App() {
       showToast('Please complete all attendee details.', 'error');
       return;
     }
+    if (!online) {
+      showToast('You appear to be offline. Connect to the internet to pay.', 'error');
+      return;
+    }
 
     setSubmitting(true);
     try {
-      const order = await createOrder({ items: quantities, buyer, paymentMethod });
+      const order = await createOrder({ items: quantities, buyer });
+
+      // The server priced the order itself. If the page was showing an older
+      // (cached) price, tell the buyer before sending them to pay.
+      if (Math.abs(order.total - total) > 0.005) {
+        refreshCatalog();
+        const proceed = window.confirm(
+          `Ticket prices were just updated. Your total is now ${order.currency} ${order.total.toFixed(2)} ` +
+            `(was ${order.currency} ${total.toFixed(2)}). Continue to payment?`
+        );
+        if (!proceed) {
+          setSubmitting(false);
+          return;
+        }
+      }
+
+      await savePendingOrder(order.reference);
       // Leave for Paystack's secure checkout; Paystack brings the buyer back with ?reference=
       window.location.assign(order.authorizationUrl);
     } catch (err) {
       setSubmitting(false);
       showToast(err.message, 'error');
       if (err.status === 409) {
-        await loadCatalog();
+        await refreshCatalog();
         setStep(1);
       }
     }
@@ -196,7 +239,9 @@ export default function App() {
 
   const handleBack = () => {
     if (step === 2 || step === 'reconcile') setStep(1);
+    if (step === 4) setStep(1);
     if (step === 3) {
+      clearPendingOrder();
       setReturnReference(null);
       clearReturnParams();
       setStep(1);
@@ -205,34 +250,56 @@ export default function App() {
 
   const handleResetOrder = () => {
     setQuantities({});
+    quantitiesInitialised.current = false;
     setIssuedPasses([]);
     setStep(1);
-    loadCatalog();
+    refreshCatalog();
   };
+
+  // Church logo splash until the event and tickets have loaded (from cache or network).
+  if (!catalog && (!catalogError || retrying)) return <SplashScreen />;
 
   let content;
   if (!catalog) {
     content = (
       <div className="py-16 text-center space-y-4 font-details">
-        {catalogError ? (
-          <>
-            <p className="text-sm text-body">{catalogError}</p>
-            <button
-              type="button"
-              onClick={loadCatalog}
-              className="h-11 px-5 rounded-action bg-neon hover:bg-neon-hover text-ink font-semibold text-sm"
-            >
-              Try again
-            </button>
-          </>
-        ) : (
-          <p className="text-sm text-muted">Loading tickets…</p>
-        )}
+        <p className="text-sm text-body">{catalogError}</p>
+        <button
+          type="button"
+          onClick={async () => {
+            setRetrying(true); // back to the splash while retrying
+            await refreshCatalog();
+            setRetrying(false);
+          }}
+          className="h-11 px-5 rounded-action bg-neon hover:bg-neon-hover text-ink font-semibold text-sm"
+        >
+          Try again
+        </button>
       </div>
     );
   } else {
     content = (
       <>
+        {step === 1 && savedPasses.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setIssuedPasses(savedPasses);
+              setStep(4);
+            }}
+            className="w-full mb-3 flex items-center justify-between gap-3 px-4 py-3 rounded-inner-panel bg-forest text-white text-left shadow-culture-card hover:bg-moss transition-colors"
+          >
+            <span className="flex items-center gap-2.5">
+              <Ticket className="w-4 h-4 text-neon shrink-0" />
+              <span className="text-sm font-medium">
+                You have {savedPasses.length} saved {savedPasses.length === 1 ? 'pass' : 'passes'} on this
+                device
+              </span>
+            </span>
+            <span className="text-xs font-semibold text-neon shrink-0">View</span>
+          </button>
+        )}
+
         {step === 1 && (
           <StepTicketSelect
             event={event}
@@ -254,6 +321,7 @@ export default function App() {
           <StepTicketReconcile
             onPassesRecovered={(passes) => {
               setIssuedPasses(passes);
+              rememberPasses(passes);
               setStep(4);
             }}
             onNotify={showToast}
@@ -273,11 +341,6 @@ export default function App() {
             timerFormatted={timerFormatted}
             buyer={buyer}
             onBuyerChange={setBuyer}
-            paymentMethod={paymentMethod}
-            onPaymentMethodChange={(method) => {
-              trackClick('Payment Method Switch');
-              setPaymentMethod(method);
-            }}
             submitting={submitting}
             onSubmitPayment={handleSubmitPayment}
           />
@@ -317,6 +380,16 @@ export default function App() {
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-paper text-ink flex flex-col">
       <TopNavbar step={step} onBack={handleBack} />
+
+      {!online && (
+        <div
+          role="status"
+          className="w-full bg-ink text-white text-xs font-medium px-4 py-2 flex items-center justify-center gap-2"
+        >
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>You&apos;re offline. Showing saved info; your saved passes still work.</span>
+        </div>
+      )}
 
       <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
 

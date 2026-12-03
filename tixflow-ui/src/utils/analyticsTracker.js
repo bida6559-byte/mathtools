@@ -1,4 +1,4 @@
-import { apiFetch } from '../lib/api';
+import { enqueue } from '../lib/syncEngine';
 
 const VISITOR_KEY = 'gpm_visitor_id';
 
@@ -15,20 +15,17 @@ function visitorId() {
   }
 }
 
-function send(body) {
-  // Fire-and-forget: analytics must never block or break checkout.
-  apiFetch('/api/analytics', {
-    method: 'POST',
-    body: { ...body, visitorId: visitorId() },
-    keepalive: true,
-  }).catch(() => {});
+// Events go to the IndexedDB outbox first and are sent in the background,
+// so they're never lost to a flaky connection and never block the UI.
+function track(body) {
+  enqueue('/api/analytics', { ...body, visitorId: visitorId() }).catch(() => {});
 }
 
 export function trackPageView(step) {
   if (typeof step !== 'number') return;
-  send({ type: 'visit', step });
+  track({ type: 'visit', step });
 }
 
 export function trackClick(label) {
-  send({ type: 'click', label });
+  track({ type: 'click', label });
 }

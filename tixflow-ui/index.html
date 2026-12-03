@@ -15,9 +15,70 @@
       href="https://fonts.googleapis.com/css2?family=Agrave+Pro:wght@400..700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=Lilita+One&display=swap"
       rel="stylesheet"
     />
+    <style>
+      /* Splash screen: shown by index.html before JS loads, then by
+         <SplashScreen /> until the event data arrives. One definition for both. */
+      .gpm-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 28px;
+        background: #f2f5eb;
+      }
+      .gpm-splash__logo {
+        width: 112px;
+        height: 112px;
+        border-radius: 9999px;
+        background: #ffffff;
+        border: 1px solid #d9deca;
+        padding: 6px;
+        box-shadow: 0 12px 32px rgba(18, 35, 20, 0.12);
+        animation: gpm-breathe 2.4s ease-in-out infinite;
+      }
+      .gpm-splash__logo img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        border-radius: 9999px;
+      }
+      .gpm-splash__dots {
+        display: flex;
+        gap: 8px;
+      }
+      .gpm-splash__dots span {
+        width: 10px;
+        height: 10px;
+        border-radius: 9999px;
+        background: #273f2b;
+        animation: gpm-dot 1.2s ease-in-out infinite;
+      }
+      .gpm-splash__dots span:nth-child(2) { animation-delay: 0.15s; }
+      .gpm-splash__dots span:nth-child(3) { animation-delay: 0.3s; }
+      @keyframes gpm-dot {
+        0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+        40% { opacity: 1; transform: translateY(-6px); }
+      }
+      @keyframes gpm-breathe {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.04); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .gpm-splash__logo, .gpm-splash__dots span { animation: none; }
+        .gpm-splash__dots span { opacity: 0.6; }
+      }
+    </style>
   </head>
   <body class="bg-paper text-ink antialiased selection:bg-neon selection:text-ink">
-    <div id="root"></div>
+    <div id="root">
+      <div class="gpm-splash" role="status" aria-label="Loading">
+        <div class="gpm-splash__logo"><img src="/logo.jpg" alt="GPM" /></div>
+        <div class="gpm-splash__dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

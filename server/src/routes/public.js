@@ -72,7 +72,8 @@ const createOrderSchema = z.object({
     email: z.email('Please enter a valid email address.').trim().toLowerCase().max(254),
     membership: z.enum(['member', 'non-member']),
   }),
-  paymentMethod: z.enum(['momo', 'card']),
+  // Optional: buyers normally choose MoMo or card on Paystack's own page.
+  paymentMethod: z.enum(['momo', 'card', 'any']).default('any'),
 });
 
 publicRouter.post('/orders', orderLimiter, async (req, res) => {

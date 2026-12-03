@@ -8,6 +8,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { passFileName, renderPassPng, savePassImage } from '../utils/exportPassToPng';
+import { useSiteImages } from '../lib/siteImages';
 
 export default function StepDigitalPass({
   event,
@@ -16,6 +17,7 @@ export default function StepDigitalPass({
   onDownloadError,
   onResetOrder,
 }) {
+  const images = useSiteImages();
   const [activeIndex, setActiveIndex] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
   const qrCanvasRef = useRef(null);
@@ -32,6 +34,7 @@ export default function StepDigitalPass({
         pass: currentPass,
         event,
         qrCanvas: qrCanvasRef.current,
+        heroUrl: images.hero,
       });
       const result = await savePassImage(blob, passFileName(currentPass));
       if (result !== 'cancelled') onDownloadComplete?.(currentPass.refCode, result);
@@ -92,7 +95,8 @@ export default function StepDigitalPass({
         {/* Top Forest Brand Banner */}
         <div className="relative overflow-hidden bg-forest text-white p-5">
           <img
-            src="/hero-bg.jpg"
+            src={images.hero}
+            crossOrigin="anonymous"
             alt={event.title}
             className="absolute inset-0 w-full h-full object-cover object-top"
           />

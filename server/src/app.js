@@ -8,6 +8,7 @@ import { adminRouter } from './routes/admin.js';
 import { publicRouter } from './routes/public.js';
 import { recoverRouter } from './routes/recover.js';
 import { scanRouter } from './routes/scan.js';
+import { mediaRouter } from './routes/media.js';
 import { webhookRouter } from './routes/webhook.js';
 
 export function createApp() {
@@ -53,6 +54,7 @@ export function createApp() {
 
   app.use(express.json({ limit: '32kb' }));
 
+  app.use('/api/media', mediaRouter);
   app.use('/api', publicRouter);
   app.use('/api/recover', recoverRouter);
   app.use('/api/admin', adminRouter);
@@ -72,6 +74,9 @@ export function createApp() {
     }
     if (err.type === 'entity.parse.failed') {
       return res.status(400).json({ error: 'Malformed JSON body.' });
+    }
+    if (err.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'Upload is too large.' });
     }
     const status = err.status || err.statusCode || 500;
     if (status >= 500) {

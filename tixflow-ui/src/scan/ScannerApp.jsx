@@ -6,6 +6,8 @@ import {
   ArrowLeft,
   Camera,
   CheckCircle2,
+  Download,
+  Share,
   Keyboard,
   LogOut,
   WifiOff,
@@ -67,6 +69,90 @@ export default function ScannerApp() {
     );
   }
   return <Scanner staff={staff} onStaffUpdate={setStaff} />;
+}
+
+// ---- Install as an app (PWA) -------------------------------------------------------
+
+const isStandalone = () =>
+  window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+const isIos = () =>
+  /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function useInstallPrompt() {
+  const [promptEvent, setPromptEvent] = useState(() => window.__gpmInstallPrompt || null);
+  const [installed, setInstalled] = useState(isStandalone);
+
+  useEffect(() => {
+    const onInstallable = () => setPromptEvent(window.__gpmInstallPrompt || null);
+    const onInstalled = () => {
+      setInstalled(true);
+      setPromptEvent(null);
+    };
+    window.addEventListener('gpm-installable', onInstallable);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('gpm-installable', onInstallable);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const install = async () => {
+    if (!promptEvent) return;
+    promptEvent.prompt();
+    const { outcome } = await promptEvent.userChoice;
+    window.__gpmInstallPrompt = null;
+    setPromptEvent(null);
+    if (outcome === 'accepted') setInstalled(true);
+  };
+
+  return {
+    canInstall: !installed && Boolean(promptEvent),
+    // iPhone/iPad have no install prompt: show the Share → Add to Home Screen steps instead.
+    showIosSteps: !installed && !promptEvent && isIos(),
+    install,
+  };
+}
+
+function InstallHint() {
+  const { canInstall, showIosSteps, install } = useInstallPrompt();
+  if (canInstall) {
+    return (
+      <button
+        type="button"
+        onClick={install}
+        className="w-full h-11 rounded-action border border-rule bg-paper hover:bg-mint text-ink text-sm font-semibold inline-flex items-center justify-center gap-2"
+      >
+        <Download className="w-4 h-4" />
+        <span>Install the scanner app on this phone</span>
+      </button>
+    );
+  }
+  if (showIosSteps) {
+    return (
+      <p className="text-xs text-muted leading-relaxed rounded-inner-panel bg-paper border border-rule p-3">
+        <strong className="text-ink">Install on iPhone:</strong> in Safari, tap{' '}
+        <Share className="inline w-3.5 h-3.5 -mt-0.5" aria-label="Share" /> Share, then{' '}
+        <strong className="text-ink">Add to Home Screen</strong>.
+      </p>
+    );
+  }
+  return null;
+}
+
+function HeaderInstallButton() {
+  const { canInstall, install } = useInstallPrompt();
+  if (!canInstall) return null;
+  return (
+    <button
+      type="button"
+      onClick={install}
+      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-neon text-ink text-xs font-semibold"
+    >
+      <Download className="w-3.5 h-3.5" />
+      <span>Install</span>
+    </button>
+  );
 }
 
 // ---- Sign-in -------------------------------------------------------------------
@@ -157,6 +243,7 @@ function Login() {
           {busy ? 'Signing in…' : 'Start scanning'}
         </button>
       </form>
+      <InstallHint />
     </Shell>
   );
 }
@@ -476,7 +563,10 @@ function Scanner({ staff, onStaffUpdate }) {
   return (
     // Fixed full-screen layout: header and camera never move; only the scan list scrolls.
     <div className="h-[100dvh] w-full bg-forest text-white flex flex-col overflow-hidden">
-      <header className="shrink-0 px-4 py-3 flex items-center justify-between gap-3 border-b border-moss">
+      <header
+        className="shrink-0 px-4 pb-3 flex items-center justify-between gap-3 border-b border-moss"
+        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
+      >
         <div className="flex items-center gap-2.5 min-w-0">
           <img src="/logo.jpg" alt="" className="w-9 h-9 rounded-full bg-white p-0.5 object-contain shrink-0" />
           <div className="min-w-0">
@@ -486,17 +576,20 @@ function Scanner({ staff, onStaffUpdate }) {
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            stopCamera();
-            signOut(auth);
-          }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/12 hover:bg-white/20 text-xs font-medium"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Sign out</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <HeaderInstallButton />
+          <button
+            type="button"
+            onClick={() => {
+              stopCamera();
+              signOut(auth);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/12 hover:bg-white/20 text-xs font-medium"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign out</span>
+          </button>
+        </div>
       </header>
 
       {!online && (
@@ -558,7 +651,10 @@ function Scanner({ staff, onStaffUpdate }) {
             {staff?.scanCount || 0} {staff?.scanCount === 1 ? 'scan' : 'scans'}
           </span>
         </h2>
-        <ul className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-1.5 pb-4">
+        <ul
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-1.5"
+          style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
+        >
           {recent.length === 0 ? (
             <li className="text-sm text-sage py-2">No scans yet.</li>
           ) : (

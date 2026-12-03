@@ -39,6 +39,9 @@ export const refs = {
   scanLogs: () => db.collection('scanLogs'),
   // One doc per person who scans: their latest scans + counts, shared by all their devices.
   scanFeed: (uid) => db.collection('scanFeeds').doc(uid),
+  // Site images: bytes in media/{slot}, small metadata (versions) in config/media.
+  media: (slot) => db.collection('media').doc(slot),
+  mediaInfo: () => db.doc('config/media'),
   analyticsSummary: () => db.doc('analytics/summary'),
   analyticsEvents: () => db.collection('analyticsEvents'),
   analyticsVisitors: () => db.collection('analyticsVisitors'),

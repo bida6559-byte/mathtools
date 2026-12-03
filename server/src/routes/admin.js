@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { FieldValue } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { config } from '../config.js';
@@ -15,6 +15,7 @@ import {
   withAvailability,
 } from '../services/catalog.js';
 import { serializeOrderStatus } from '../services/orders.js';
+import { MAX_MEDIA_BYTES, deleteMedia, getMediaUrls, saveMedia } from '../services/media.js';
 
 export const adminRouter = Router();
 
@@ -239,6 +240,27 @@ const settingsSchema = z
       .optional(),
   })
   .refine((s) => Object.keys(s).length > 0, 'No settings to update.');
+
+// ---- Site images -------------------------------------------------------------
+// PUT the raw image bytes (the admin console compresses them first).
+
+adminRouter.get('/media', async (_req, res) => {
+  res.json({ media: await getMediaUrls() });
+});
+
+adminRouter.put(
+  '/media/:slot',
+  express.raw({ type: ['image/*', 'application/octet-stream'], limit: MAX_MEDIA_BYTES + 1024 }),
+  async (req, res) => {
+    const info = await saveMedia(req.params.slot, req.body, req.admin.email);
+    res.json({ media: await getMediaUrls(), size: info.size });
+  }
+);
+
+adminRouter.delete('/media/:slot', async (req, res) => {
+  await deleteMedia(req.params.slot);
+  res.json({ media: await getMediaUrls() });
+});
 
 adminRouter.put('/settings', async (req, res) => {
   const patch = settingsSchema.parse(req.body);

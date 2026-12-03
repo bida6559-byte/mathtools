@@ -1,4 +1,5 @@
 import { ArrowLeft } from 'lucide-react';
+import { useSiteImages } from '../lib/siteImages';
 
 const STEPS = [
   { id: 1, label: 'Select' },
@@ -8,6 +9,7 @@ const STEPS = [
 ];
 
 export default function TopNavbar({ step, onBack }) {
+  const images = useSiteImages();
   const canGoBack = step === 2 || step === 3 || step === 'reconcile';
 
   return (
@@ -26,7 +28,8 @@ export default function TopNavbar({ step, onBack }) {
           )}
           <div className="w-10 h-10 rounded-full bg-white border border-rule overflow-hidden flex items-center justify-center p-0.5 shrink-0">
             <img
-              src="/logo.jpg"
+              src={images.logo}
+              crossOrigin="anonymous"
               alt="GPM Dinner Logo"
               className="w-full h-full object-contain rounded-full"
             />

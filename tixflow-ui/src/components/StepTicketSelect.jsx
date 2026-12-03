@@ -1,4 +1,5 @@
 import { Calendar, MapPin, Minus, Plus, ArrowRight, Sparkles } from 'lucide-react';
+import { useSiteImages } from '../lib/siteImages';
 
 export default function StepTicketSelect({
   event,
@@ -11,13 +12,15 @@ export default function StepTicketSelect({
   reconciliationEnabled,
   onRecoverPass,
 }) {
+  const images = useSiteImages();
   return (
     <div className="pb-28 space-y-5">
       {/* Event Hero Banner */}
       <section className="relative overflow-hidden rounded-outer-shell bg-forest text-white min-h-[320px] flex flex-col justify-end p-6 shadow-culture-card">
         {/* Background Photo */}
         <img
-          src="/hero-bg.jpg"
+          src={images.hero}
+          crossOrigin="anonymous"
           alt={event.title}
           className="absolute inset-0 w-full h-full object-cover object-top"
         />

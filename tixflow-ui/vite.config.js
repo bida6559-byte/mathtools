@@ -48,6 +48,17 @@ export default defineConfig({
         clientsClaim: true,
         runtimeCaching: [
           {
+            // Admin-uploaded site images (banner, logo). URLs are versioned, so a
+            // cached copy is always correct, and saved passes show the banner offline.
+            urlPattern: /\/api\/media\/(hero|logo)\?v=/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'site-media',
+              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 60 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: 'StaleWhileRevalidate',
             options: { cacheName: 'google-fonts-css' },

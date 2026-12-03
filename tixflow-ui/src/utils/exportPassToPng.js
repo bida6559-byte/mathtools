@@ -3,7 +3,7 @@
  * returns it as a PNG Blob. `qrCanvas` is a <canvas> rendered by QRCodeCanvas;
  * drawing canvas-to-canvas never taints, unlike SVG images in Safari.
  */
-export async function renderPassPng({ pass, event, qrCanvas }) {
+export async function renderPassPng({ pass, event, qrCanvas, heroUrl = '/hero-bg.jpg' }) {
   const styles = getComputedStyle(document.documentElement);
   const token = (name, fallback) => styles.getPropertyValue(name).trim() || fallback;
 
@@ -88,7 +88,7 @@ export async function renderPassPng({ pass, event, qrCanvas }) {
       resolve();
     };
     bgImg.onerror = () => resolve();
-    bgImg.src = '/hero-bg.jpg';
+    bgImg.src = heroUrl;
   });
 
   // Neon brand pill in header

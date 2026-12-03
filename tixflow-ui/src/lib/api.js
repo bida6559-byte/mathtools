@@ -2,6 +2,9 @@ import { auth } from './firebase';
 
 const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/+$/, '');
 
+/** Absolute URL for an API path, e.g. "/api/media/hero?v=…". */
+export const apiUrl = (path) => `${API_URL}${path}`;
+
 export class ApiError extends Error {
   constructor(message, status) {
     super(message);
@@ -76,6 +79,26 @@ export const adminApi = {
     admin('/settings', { method: 'PUT', body: { reconciliationEnabled: enabled } }),
   analytics: () => admin('/analytics'),
   resetAnalytics: () => admin('/analytics', { method: 'DELETE' }),
+  // Site images (banner, logo): raw image upload
+  uploadMedia: async (slot, blob) => {
+    const token = await auth?.currentUser?.getIdToken();
+    if (!token) throw new ApiError('Please sign in.', 401);
+    let res;
+    try {
+      res = await fetch(apiUrl(`/api/admin/media/${slot}`), {
+        method: 'PUT',
+        headers: { 'Content-Type': blob.type || 'application/octet-stream', Authorization: `Bearer ${token}` },
+        body: blob,
+      });
+    } catch {
+      throw new ApiError('Cannot reach the server. Check your connection and try again.', 0);
+    }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(data?.error || `Upload failed (${res.status})`, res.status);
+    return data;
+  },
+  deleteMedia: (slot) => admin(`/media/${slot}`, { method: 'DELETE' }),
+  getMedia: () => admin('/media'),
   // Gate staff (scanner portal accounts) and their scan log
   listStaff: () => admin('/staff'),
   createStaff: (staff) => admin('/staff', { method: 'POST', body: staff }),

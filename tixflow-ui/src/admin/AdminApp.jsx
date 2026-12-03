@@ -14,6 +14,7 @@ import AdminBuyers from './components/AdminBuyers';
 import AdminAnalytics from './components/AdminAnalytics';
 import AdminTicketConfig from './components/AdminTicketConfig';
 import AdminGateStaff from './components/AdminGateStaff';
+import AdminSiteImages from './components/AdminSiteImages';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { adminApi } from '../lib/api';
 import { auth } from '../lib/firebase';
@@ -376,31 +377,37 @@ function AdminConsole({ onSignOut }) {
             )}
 
             {activeTab === 'config' && draftEvent && (
-              <AdminTicketConfig
-                event={draftEvent}
-                onUpdateEvent={setDraftEvent}
-                tiers={draftTiers}
-                onUpdateTier={handleUpdateTier}
-                onAddTier={handleAddTier}
-                onDeleteTier={handleDeleteTier}
-                onSave={handleSave}
-                saving={saving}
-                onDiscard={() => {
-                  setDraftEvent(data.event);
-                  setDraftTiers(data.tiers);
-                  showToast('Unsaved changes discarded', 'info');
-                }}
-                reconciliationEnabled={data.reconciliationEnabled}
-                onToggleReconciliation={async (next) => {
-                  try {
-                    await adminApi.setReconciliation(next);
-                    await refresh();
-                    showToast(next ? 'Ticket reconciliation enabled' : 'Ticket reconciliation disabled');
-                  } catch (err) {
-                    handleError(err);
-                  }
-                }}
-              />
+              <div className="space-y-5">
+                <AdminSiteImages
+                  onNotify={(msg) => showToast(msg, 'success')}
+                  onError={handleError}
+                />
+                <AdminTicketConfig
+                  event={draftEvent}
+                  onUpdateEvent={setDraftEvent}
+                  tiers={draftTiers}
+                  onUpdateTier={handleUpdateTier}
+                  onAddTier={handleAddTier}
+                  onDeleteTier={handleDeleteTier}
+                  onSave={handleSave}
+                  saving={saving}
+                  onDiscard={() => {
+                    setDraftEvent(data.event);
+                    setDraftTiers(data.tiers);
+                    showToast('Unsaved changes discarded', 'info');
+                  }}
+                  reconciliationEnabled={data.reconciliationEnabled}
+                  onToggleReconciliation={async (next) => {
+                    try {
+                      await adminApi.setReconciliation(next);
+                      await refresh();
+                      showToast(next ? 'Ticket reconciliation enabled' : 'Ticket reconciliation disabled');
+                    } catch (err) {
+                      handleError(err);
+                    }
+                  }}
+                />
+              </div>
             )}
 
             {activeTab === 'staff' && (

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { FieldValue } from 'firebase-admin/firestore';
 import { refs } from '../firebase.js';
+import { getMediaUrls } from '../services/media.js';
 import { HttpError } from '../lib/errors.js';
 import {
   getEvent,
@@ -48,7 +49,12 @@ const analyticsLimiter = rateLimit({
 // ---- Event catalog ---------------------------------------------------------
 
 publicRouter.get('/event', async (_req, res) => {
-  const [event, tiers, settings] = await Promise.all([getEvent(), getTiers(), getSettings()]);
+  const [event, tiers, settings, media] = await Promise.all([
+    getEvent(),
+    getTiers(),
+    getSettings(),
+    getMediaUrls(),
+  ]);
   res.set('Cache-Control', 'no-store');
   res.json({
     event: serializeEvent(event),
@@ -56,6 +62,7 @@ publicRouter.get('/event', async (_req, res) => {
     serviceFeeRate: config.serviceFeeBps / 10_000,
     maxTicketsPerOrder: config.maxTicketsPerOrder,
     reconciliationEnabled: settings.reconciliationEnabled === true,
+    media, // admin-uploaded images (null = use the built-in default)
   });
 });
 

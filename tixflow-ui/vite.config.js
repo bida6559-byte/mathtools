@@ -3,24 +3,20 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-function adminCleanUrlPlugin() {
+// Serves /admin and /scan (with or without a trailing slash or query) in dev and preview.
+function cleanUrlPlugin() {
+  const rewrite = (req, _res, next) => {
+    const page = req.url?.match(/^\/(admin|scan)\/?(\?.*)?$/);
+    if (page) req.url = `/${page[1]}/index.html${page[2] || ''}`;
+    next();
+  };
   return {
-    name: 'admin-clean-url',
+    name: 'clean-url',
     configureServer(server) {
-      server.middlewares.use((req, _res, next) => {
-        if (req.url === '/admin' || req.url === '/admin/') {
-          req.url = '/admin/index.html';
-        }
-        next();
-      });
+      server.middlewares.use(rewrite);
     },
     configurePreviewServer(server) {
-      server.middlewares.use((req, _res, next) => {
-        if (req.url === '/admin' || req.url === '/admin/') {
-          req.url = '/admin/index.html';
-        }
-        next();
-      });
+      server.middlewares.use(rewrite);
     },
   };
 }
@@ -30,7 +26,7 @@ export default defineConfig({
   base: '/',
   plugins: [
     react(),
-    adminCleanUrlPlugin(),
+    cleanUrlPlugin(),
     // Service worker: precaches the ticket site (HTML, JS, CSS, logo, images) on
     // first visit, so repeat visits load from the device and the site opens
     // offline (buyers can show saved passes at the gate without signal).
@@ -42,10 +38,10 @@ export default defineConfig({
       manifest: false,
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,jpg,png,webp,woff2}'],
-        // The admin console is online-only; don't make buyers download it.
-        globIgnores: ['admin/**', '**/admin-*.js'],
+        // Admin console and gate scanner are online-only; don't make buyers download them.
+        globIgnores: ['admin/**', 'scan/**', '**/admin-*.js', '**/scan-*.js'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/admin/],
+        navigateFallbackDenylist: [/^\/admin/, /^\/scan/],
         cleanupOutdatedCaches: true,
         // New deploys take over on the next page load, without interrupting this one.
         skipWaiting: true,
@@ -75,6 +71,7 @@ export default defineConfig({
       input: {
         main: resolve(import.meta.dirname, 'index.html'),
         admin: resolve(import.meta.dirname, 'admin/index.html'),
+        scan: resolve(import.meta.dirname, 'scan/index.html'),
       },
     },
   },

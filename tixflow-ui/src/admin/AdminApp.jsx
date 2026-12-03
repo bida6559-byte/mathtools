@@ -4,7 +4,7 @@ import {
   Users,
   BarChart3,
   SlidersHorizontal,
-  QrCode,
+  ShieldCheck,
   ExternalLink,
   LogOut,
 } from 'lucide-react';
@@ -13,7 +13,7 @@ import AdminOverview from './components/AdminOverview';
 import AdminBuyers from './components/AdminBuyers';
 import AdminAnalytics from './components/AdminAnalytics';
 import AdminTicketConfig from './components/AdminTicketConfig';
-import AdminQrScanner from './components/AdminQrScanner';
+import AdminGateStaff from './components/AdminGateStaff';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { adminApi } from '../lib/api';
 import { auth } from '../lib/firebase';
@@ -23,7 +23,7 @@ const TABS = [
   { id: 'buyers', label: 'Buyers', icon: Users },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'config', label: 'Config', icon: SlidersHorizontal },
-  { id: 'scanner', label: 'QR Scan', icon: QrCode },
+  { id: 'staff', label: 'Gate Staff', icon: ShieldCheck },
 ];
 
 const EDITABLE_TIER_FIELDS = ['name', 'price', 'capacity', 'description', 'soldOut'];
@@ -280,20 +280,6 @@ function AdminConsole({ onSignOut }) {
     }
   };
 
-  const handleCheckIn = async (code) => {
-    try {
-      const result = await adminApi.checkIn(code);
-      if (result.status === 'valid') {
-        showToast(`Checked in ${result.pass.refCode}`, 'success');
-        refresh();
-      }
-      return result;
-    } catch (err) {
-      handleError(err);
-      return null;
-    }
-  };
-
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-paper text-ink flex flex-col">
       {/* Admin Top Header */}
@@ -417,8 +403,8 @@ function AdminConsole({ onSignOut }) {
               />
             )}
 
-            {activeTab === 'scanner' && (
-              <AdminQrScanner passRecords={data.passRecords} onCheckIn={handleCheckIn} />
+            {activeTab === 'staff' && (
+              <AdminGateStaff onNotify={(msg) => showToast(msg, 'success')} onError={handleError} />
             )}
           </>
         )}

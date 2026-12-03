@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { auth, db, refs } from '../firebase.js';
 import { HttpError } from '../lib/errors.js';
-import { isValidQrSignature, normalizePassRef } from '../lib/codes.js';
 import { asDate, formatDateTime, formatRelative, formatTime, toGhs, toPesewas } from '../lib/format.js';
 import {
   getEvent,
@@ -63,6 +62,7 @@ function serializePassRecord(p) {
     purchasedAt: formatDateTime(p.createdAt),
     checkedIn: Boolean(p.checkedInAt),
     checkedInAt: formatTime(p.checkedInAt),
+    checkedInBy: p.checkedInBy?.name || null,
   };
 }
 
@@ -236,71 +236,150 @@ adminRouter.put('/settings', async (req, res) => {
   res.json({ reconciliationEnabled });
 });
 
-// ---- Gate check-in ---------------------------------------------------------
+// ---- Gate staff (scanner portal accounts) ----------------------------------
+// Staff sign in to /scan with a username + password. Each account is a
+// Firebase Auth user with the custom claim { role: 'scanner' }; every scan
+// they make is logged against them.
 
-/**
- * Accepts either a scanned QR payload ({"ref","sig"} JSON, signature required)
- * or a reference code typed by staff.
- */
-adminRouter.post('/checkin', async (req, res) => {
-  const { code } = z.object({ code: z.string().trim().min(1).max(500) }).parse(req.body);
+const usernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9._-]{3,30}$/, 'Username: 3–30 letters, numbers, dots, dashes or underscores.');
+const passwordSchema = z.string().min(8, 'Password must be at least 8 characters.').max(100);
+const staffEmail = (username) => `${username}@${config.staffEmailDomain}`;
 
-  let ref;
-  let parsed = null;
+function serializeStaff(doc) {
+  const s = doc.data();
+  return {
+    uid: doc.id,
+    name: s.name,
+    username: s.username,
+    disabled: Boolean(s.disabled),
+    scanCount: s.scanCount || 0,
+    admittedCount: s.admittedCount || 0,
+    lastScanAt: formatDateTime(s.lastScanAt),
+    createdAt: formatDateTime(s.createdAt),
+    createdBy: s.createdBy || null,
+  };
+}
+
+adminRouter.get('/staff', async (_req, res) => {
+  const snap = await refs.staff().get();
+  const staff = snap.docs
+    .filter((d) => !d.data().deleted)
+    .map(serializeStaff)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  res.json({ staff, loginDomain: config.staffEmailDomain });
+});
+
+adminRouter.post('/staff', async (req, res) => {
+  const { name, username, password } = z
+    .object({ name: z.string().trim().min(2).max(60), username: usernameSchema, password: passwordSchema })
+    .parse(req.body);
+
+  let user;
   try {
-    parsed = JSON.parse(code);
-  } catch {
-    // Plain reference code typed by staff.
-  }
-
-  if (parsed && typeof parsed === 'object') {
-    ref = normalizePassRef(parsed.ref);
-    if (!ref || !isValidQrSignature(ref, parsed.sig)) {
-      return res.json({
-        status: 'invalid',
-        code: ref || null,
-        message: 'QR code is not a genuine GPM pass (signature check failed).',
-      });
+    user = await auth.createUser({
+      email: staffEmail(username),
+      password,
+      displayName: name,
+      emailVerified: false,
+    });
+  } catch (err) {
+    if (err.code === 'auth/email-already-exists') {
+      throw new HttpError(409, `The username "${username}" is already taken.`);
     }
-  } else {
-    ref = normalizePassRef(code);
+    throw err;
   }
-
-  if (!/^#TK-[A-Z0-9]{4,12}$/.test(ref)) {
-    return res.json({ status: 'invalid', code: ref, message: 'Pass not found. Please check the reference code.' });
-  }
-
-  const result = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(refs.pass(ref));
-    if (!snap.exists) {
-      return { status: 'invalid', code: ref, message: 'Pass not found. Please check the reference code.' };
-    }
-    const pass = snap.data();
-    const summary = {
-      refCode: pass.refCode,
-      attendee: pass.attendee,
-      tierName: pass.tierName,
-      membership: pass.membership,
-    };
-
-    if (pass.checkedInAt) {
-      return {
-        status: 'duplicate',
-        pass: { ...summary, checkedIn: true, checkedInAt: formatTime(pass.checkedInAt) },
-        message: `Already checked in at ${formatTime(pass.checkedInAt)}.`,
-      };
-    }
-
-    const now = new Date();
-    tx.update(snap.ref, { checkedInAt: now, checkedInBy: req.admin.email || req.admin.uid });
-    return {
-      status: 'valid',
-      pass: { ...summary, checkedIn: true, checkedInAt: formatTime(now) },
-      message: 'Valid pass — Welcome to GPM Dinner!',
-    };
+  await auth.setCustomUserClaims(user.uid, { role: 'scanner' });
+  await refs.staffMember(user.uid).set({
+    name,
+    username,
+    disabled: false,
+    scanCount: 0,
+    admittedCount: 0,
+    createdAt: FieldValue.serverTimestamp(),
+    createdBy: req.admin.email || req.admin.uid,
   });
+  res.status(201).json({ staff: serializeStaff(await refs.staffMember(user.uid).get()) });
+});
 
-  res.json(result);
+async function getStaffDoc(uid) {
+  const snap = await refs.staffMember(uid).get();
+  if (!snap.exists || snap.data().deleted) throw new HttpError(404, 'Staff member not found.');
+  return snap;
+}
+
+adminRouter.patch('/staff/:uid', async (req, res) => {
+  const patch = z
+    .object({
+      name: z.string().trim().min(2).max(60).optional(),
+      disabled: z.boolean().optional(),
+      password: passwordSchema.optional(),
+    })
+    .parse(req.body);
+  await getStaffDoc(req.params.uid);
+
+  await auth.updateUser(req.params.uid, {
+    ...(patch.name ? { displayName: patch.name } : {}),
+    ...(patch.disabled !== undefined ? { disabled: patch.disabled } : {}),
+    ...(patch.password ? { password: patch.password } : {}),
+  });
+  // Disabling or resetting a password signs the person out everywhere immediately.
+  if (patch.disabled === true || patch.password) await auth.revokeRefreshTokens(req.params.uid);
+
+  await refs.staffMember(req.params.uid).set(
+    {
+      ...(patch.name ? { name: patch.name } : {}),
+      ...(patch.disabled !== undefined ? { disabled: patch.disabled } : {}),
+    },
+    { merge: true }
+  );
+  res.json({ staff: serializeStaff(await refs.staffMember(req.params.uid).get()) });
+});
+
+adminRouter.delete('/staff/:uid', async (req, res) => {
+  await getStaffDoc(req.params.uid);
+  await auth.deleteUser(req.params.uid).catch((err) => {
+    if (err.code !== 'auth/user-not-found') throw err;
+  });
+  // Keep the record (marked deleted) so the scan log still shows who scanned.
+  await refs.staffMember(req.params.uid).set(
+    { deleted: true, disabled: true, deletedAt: FieldValue.serverTimestamp() },
+    { merge: true }
+  );
+  res.status(204).end();
+});
+
+// ---- Scan log ----------------------------------------------------------------
+
+adminRouter.get('/scan-logs', async (req, res) => {
+  const { scanner, limit } = z
+    .object({
+      scanner: z.string().max(128).optional(),
+      limit: z.coerce.number().int().min(1).max(1000).default(300),
+    })
+    .parse(req.query);
+  // Filtered in memory to avoid needing a composite Firestore index.
+  const snap = await refs.scanLogs().orderBy('at', 'desc').limit(scanner ? 2000 : limit).get();
+  const logs = snap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .filter((l) => !scanner || l.scannerUid === scanner)
+    .slice(0, limit)
+    .map((l) => ({
+      id: l.id,
+      status: l.status,
+      refCode: l.refCode,
+      attendee: l.attendee,
+      tierName: l.tierName,
+      scannerUid: l.scannerUid,
+      scannerName: l.scannerName,
+      method: l.method,
+      at: formatDateTime(l.at),
+      atTime: formatTime(l.at),
+    }));
+  res.json({ logs });
 });
 
 // ---- Analytics -------------------------------------------------------------

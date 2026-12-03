@@ -34,6 +34,9 @@ export const refs = {
   passes: () => db.collection('passes'),
   // Doc IDs can't contain "#", so "#TK-7KQ2M9X" is stored as "TK-7KQ2M9X".
   pass: (refCode) => db.collection('passes').doc(refCode.replace(/^#/, '')),
+  staff: () => db.collection('staff'),
+  staffMember: (uid) => db.collection('staff').doc(uid),
+  scanLogs: () => db.collection('scanLogs'),
   analyticsSummary: () => db.doc('analytics/summary'),
   analyticsEvents: () => db.collection('analyticsEvents'),
   analyticsVisitors: () => db.collection('analyticsVisitors'),

@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { adminRouter } from './routes/admin.js';
 import { publicRouter } from './routes/public.js';
 import { recoverRouter } from './routes/recover.js';
+import { scanRouter } from './routes/scan.js';
 import { webhookRouter } from './routes/webhook.js';
 
 export function createApp() {
@@ -55,6 +56,7 @@ export function createApp() {
   app.use('/api', publicRouter);
   app.use('/api/recover', recoverRouter);
   app.use('/api/admin', adminRouter);
+  app.use('/api/scan', scanRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });

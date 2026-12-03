@@ -73,7 +73,37 @@ export const adminApi = {
   deleteTier: (id) => admin(`/tiers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   setReconciliation: (enabled) =>
     admin('/settings', { method: 'PUT', body: { reconciliationEnabled: enabled } }),
-  checkIn: (code) => admin('/checkin', { method: 'POST', body: { code } }),
   analytics: () => admin('/analytics'),
   resetAnalytics: () => admin('/analytics', { method: 'DELETE' }),
+  // Gate staff (scanner portal accounts) and their scan log
+  listStaff: () => admin('/staff'),
+  createStaff: (staff) => admin('/staff', { method: 'POST', body: staff }),
+  updateStaff: (uid, patch) =>
+    admin(`/staff/${encodeURIComponent(uid)}`, { method: 'PATCH', body: patch }),
+  deleteStaff: (uid) => admin(`/staff/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
+  scanLogs: (scannerUid) =>
+    admin(`/scan-logs${scannerUid ? `?scanner=${encodeURIComponent(scannerUid)}` : ''}`),
+};
+
+// ---- Gate scanner portal (/scan) ---------------------------------------------
+
+/** Gate staff sign in with a username, mapped to this email domain in Firebase Auth. */
+export const STAFF_EMAIL_DOMAIN = import.meta.env.VITE_STAFF_EMAIL_DOMAIN || 'gate.gpm-dinner.local';
+
+/** "ama.gate" → "ama.gate@gate.gpm-dinner.local"; full emails (admins) pass through. */
+export function staffLoginEmail(usernameOrEmail) {
+  const value = usernameOrEmail.trim().toLowerCase();
+  return value.includes('@') ? value : `${value}@${STAFF_EMAIL_DOMAIN}`;
+}
+
+async function staffCall(path, options = {}) {
+  const user = auth?.currentUser;
+  if (!user) throw new ApiError('Please sign in.', 401);
+  const token = await user.getIdToken();
+  return apiFetch(`/api/scan${path}`, { ...options, token });
+}
+
+export const scanApi = {
+  me: () => staffCall('/me'),
+  checkIn: (code, method) => staffCall('/checkin', { method: 'POST', body: { code, method } }),
 };

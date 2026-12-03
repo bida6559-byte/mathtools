@@ -58,6 +58,10 @@ export const config = {
 
   qrSecret: secret('QR_SIGNING_SECRET'),
 
+  // Gate staff sign in with a username; Firebase Auth needs an email, so the
+  // username is mapped to <username>@<this domain>. No mail is ever sent there.
+  staffEmailDomain: process.env.STAFF_EMAIL_DOMAIN?.trim() || 'gate.gpm-dinner.local',
+
   serviceFeeBps: Number(process.env.SERVICE_FEE_BPS ?? 500), // 500 = 5%
   reservationMinutes: Number(process.env.RESERVATION_MINUTES ?? 30),
   maxTicketsPerOrder: Number(process.env.MAX_TICKETS_PER_ORDER ?? 10),

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { auth, refs } from '../firebase.js';
 import { HttpError } from '../lib/errors.js';
 import { formatTime } from '../lib/format.js';
+import { getSettings } from '../services/catalog.js';
 import { checkInPass } from '../services/checkin.js';
 
 /**
@@ -46,8 +47,11 @@ const scanLimiter = rateLimit({
 });
 
 async function readFeed(uid) {
-  const feed = (await refs.scanFeed(uid).get()).data() || {};
+  const [feedSnap, settings] = await Promise.all([refs.scanFeed(uid).get(), getSettings()]);
+  const feed = feedSnap.data() || {};
   return {
+    // Sent with every refresh so a change in admin reaches open scanners within seconds.
+    sleepSeconds: settings.scannerSleepSeconds,
     admittedCount: feed.admittedCount || 0,
     scanCount: feed.scanCount || 0,
     recent: (feed.recent || []).map((e) => ({ ...e, time: formatTime(e.at) })),
@@ -55,8 +59,8 @@ async function readFeed(uid) {
 }
 
 scanRouter.get('/me', async (req, res) => {
-  const { admittedCount, scanCount } = await readFeed(req.staff.uid);
-  res.json({ ...req.staff, admittedCount, scanCount });
+  const { admittedCount, scanCount, sleepSeconds } = await readFeed(req.staff.uid);
+  res.json({ ...req.staff, admittedCount, scanCount, sleepSeconds });
 });
 
 /** This person's latest scans and counts, the same on every device they sign in on. */

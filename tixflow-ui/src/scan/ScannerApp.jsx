@@ -198,7 +198,12 @@ function Scanner({ staff, onStaffUpdate }) {
   const wakeLockRef = useRef(null);
   const scanFrameRef = useRef(null);
   const pausedRef = useRef(false);
+  const asleepRef = useRef(false);
+  const lastActivityRef = useRef(0); // set when the sleep timer starts
 
+  const [asleep, setAsleep] = useState(false);
+  // Idle time before the camera sleeps, set by an admin (0 = never). Refreshed with the feed.
+  const [sleepSeconds, setSleepSeconds] = useState(staff?.sleepSeconds ?? 60);
   const [cameraState, setCameraState] = useState('starting'); // starting | on | error
   const [cameraError, setCameraError] = useState('');
   const [result, setResult] = useState(null);
@@ -218,6 +223,7 @@ function Scanner({ staff, onStaffUpdate }) {
     try {
       const feed = await scanApi.feed();
       setRecent(feed.recent);
+      if (typeof feed.sleepSeconds === 'number') setSleepSeconds(feed.sleepSeconds);
       onStaffUpdate((s) =>
         s ? { ...s, admittedCount: feed.admittedCount, scanCount: feed.scanCount } : s
       );
@@ -228,10 +234,11 @@ function Scanner({ staff, onStaffUpdate }) {
 
   useEffect(() => {
     loadFeed();
+    // No polling while asleep or hidden (saves battery and Firestore reads).
     const timer = setInterval(() => {
-      if (!document.hidden) loadFeed();
+      if (!document.hidden && !asleepRef.current) loadFeed();
     }, 10_000);
-    const onVisible = () => !document.hidden && loadFeed();
+    const onVisible = () => !document.hidden && !asleepRef.current && loadFeed();
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       clearInterval(timer);
@@ -254,6 +261,7 @@ function Scanner({ staff, onStaffUpdate }) {
     async (code, method) => {
       if (busyRef.current) return;
       busyRef.current = true;
+      lastActivityRef.current = Date.now(); // a scan counts as activity
       try {
         const res = await scanApi.checkIn(code, method);
         beep(res.status === 'valid' ? 'valid' : 'bad');
@@ -386,16 +394,56 @@ function Scanner({ staff, onStaffUpdate }) {
     }
   }, [scanFrame, stopCamera]);
 
-  // Start on mount; pause when the app is hidden (saves battery), resume when back.
+  // Start on mount; pause when the app is hidden (saves battery), resume when back
+  // (unless the scanner is asleep, which needs a tap to wake).
   useEffect(() => {
     startCamera();
-    const onVisibility = () => (document.hidden ? stopCamera() : startCamera());
+    const onVisibility = () => {
+      if (document.hidden) stopCamera();
+      else if (!asleepRef.current) startCamera();
+    };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       stopCamera();
     };
   }, [startCamera, stopCamera]);
+
+  // ---- Auto-sleep: camera off after `sleepSeconds` with no scans or touches ----
+
+  const goToSleep = useCallback(() => {
+    asleepRef.current = true;
+    setAsleep(true);
+    setManualOpen(false);
+    stopCamera();
+  }, [stopCamera]);
+
+  const wake = useCallback(() => {
+    asleepRef.current = false;
+    lastActivityRef.current = Date.now();
+    setAsleep(false);
+    startCamera();
+    loadFeed();
+  }, [startCamera, loadFeed]);
+
+  useEffect(() => {
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+    };
+    const events = ['pointerdown', 'keydown', 'touchstart'];
+    events.forEach((e) => window.addEventListener(e, markActive, { passive: true }));
+    return () => events.forEach((e) => window.removeEventListener(e, markActive));
+  }, []);
+
+  useEffect(() => {
+    if (!sleepSeconds) return undefined; // 0 = never sleep
+    lastActivityRef.current = Date.now();
+    const timer = setInterval(() => {
+      if (asleepRef.current || busyRef.current) return;
+      if (Date.now() - lastActivityRef.current >= sleepSeconds * 1000) goToSleep();
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [sleepSeconds, goToSleep]);
 
   // Results return to the scanner on their own.
   useEffect(() => {
@@ -507,7 +555,7 @@ function Scanner({ staff, onStaffUpdate }) {
         <h2 className="shrink-0 pb-2 text-xs uppercase tracking-wider text-sage flex items-center justify-between">
           <span>Your scans</span>
           <span className="normal-case tracking-normal">
-            {staff?.scanCount || 0} total · all your devices
+            {staff?.scanCount || 0} {staff?.scanCount === 1 ? 'scan' : 'scans'}
           </span>
         </h2>
         <ul className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-1.5 pb-4">
@@ -587,6 +635,29 @@ function Scanner({ staff, onStaffUpdate }) {
       )}
 
       {result && <ResultOverlay result={result} onDismiss={() => setResult(null)} />}
+
+      {asleep && (
+        <button
+          type="button"
+          onClick={wake}
+          aria-label="Wake the scanner"
+          className="fixed inset-0 z-[60] bg-forest flex flex-col items-center justify-center gap-5 px-6 text-center"
+        >
+          <img
+            src="/logo.jpg"
+            alt=""
+            className="w-24 h-24 rounded-full bg-white p-1.5 object-contain opacity-90"
+          />
+          <div className="space-y-1.5">
+            <p className="font-display text-3xl uppercase tracking-tight text-white">Scanner asleep</p>
+            <p className="text-sm text-sage">Camera paused to save battery.</p>
+          </div>
+          <span className="mt-2 inline-flex items-center gap-2 h-12 px-6 rounded-full bg-neon text-ink font-semibold text-sm">
+            <Camera className="w-4 h-4" />
+            Tap to wake
+          </span>
+        </button>
+      )}
     </div>
   );
 }

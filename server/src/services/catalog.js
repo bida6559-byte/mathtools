@@ -42,7 +42,8 @@ export async function getEvent() {
 
 export async function getSettings() {
   const snap = await refs.settings().get();
-  return { reconciliationEnabled: true, ...(snap.data() || {}) };
+  // scannerSleepSeconds: gate scanner turns its camera off after this long idle (0 = never).
+  return { reconciliationEnabled: true, scannerSleepSeconds: 60, ...(snap.data() || {}) };
 }
 
 export function serializeEvent(e) {

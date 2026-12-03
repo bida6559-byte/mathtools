@@ -228,12 +228,26 @@ adminRouter.delete('/tiers/:id', async (req, res) => {
   res.status(204).end();
 });
 
+const settingsSchema = z
+  .object({
+    reconciliationEnabled: z.boolean().optional(),
+    // 0 = never sleep; otherwise 15 seconds to 1 hour.
+    scannerSleepSeconds: z
+      .number()
+      .int()
+      .refine((n) => n === 0 || (n >= 15 && n <= 3600), 'Choose 0 (never) or 15–3600 seconds.')
+      .optional(),
+  })
+  .refine((s) => Object.keys(s).length > 0, 'No settings to update.');
+
 adminRouter.put('/settings', async (req, res) => {
-  const { reconciliationEnabled } = z
-    .object({ reconciliationEnabled: z.boolean() })
-    .parse(req.body);
-  await refs.settings().set({ reconciliationEnabled }, { merge: true });
-  res.json({ reconciliationEnabled });
+  const patch = settingsSchema.parse(req.body);
+  await refs.settings().set(patch, { merge: true });
+  const settings = await getSettings();
+  res.json({
+    reconciliationEnabled: settings.reconciliationEnabled === true,
+    scannerSleepSeconds: settings.scannerSleepSeconds,
+  });
 });
 
 // ---- Gate staff (scanner portal accounts) ----------------------------------
@@ -270,7 +284,8 @@ adminRouter.get('/staff', async (_req, res) => {
     .filter((d) => !d.data().deleted)
     .map(serializeStaff)
     .sort((a, b) => a.name.localeCompare(b.name));
-  res.json({ staff, loginDomain: config.staffEmailDomain });
+  const settings = await getSettings();
+  res.json({ staff, loginDomain: config.staffEmailDomain, scannerSleepSeconds: settings.scannerSleepSeconds });
 });
 
 adminRouter.post('/staff', async (req, res) => {

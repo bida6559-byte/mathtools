@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ExternalLink, KeyRound, Plus, RefreshCw, Trash2, UserCheck, UserX } from 'lucide-react';
+import { ExternalLink, KeyRound, Moon, Plus, RefreshCw, Trash2, UserCheck, UserX } from 'lucide-react';
 import { adminApi } from '../../lib/api';
 
 const inputClass =
@@ -11,6 +11,15 @@ const STATUS_STYLE = {
   invalid: 'bg-red-100 text-red-800',
 };
 const STATUS_LABEL = { valid: 'Admitted', duplicate: 'Already in', invalid: 'Rejected' };
+
+const SLEEP_OPTIONS = [
+  { value: 30, label: 'After 30 seconds' },
+  { value: 60, label: 'After 1 minute' },
+  { value: 120, label: 'After 2 minutes' },
+  { value: 300, label: 'After 5 minutes' },
+  { value: 600, label: 'After 10 minutes' },
+  { value: 0, label: 'Never' },
+];
 
 function generatePassword() {
   const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -30,11 +39,13 @@ export default function AdminGateStaff({ onNotify, onError }) {
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ name: '', username: '', password: generatePassword() });
   const [justCreated, setJustCreated] = useState(null);
+  const [sleepSeconds, setSleepSeconds] = useState(60);
 
   const load = useCallback(async () => {
     try {
       const [s, l] = await Promise.all([adminApi.listStaff(), adminApi.scanLogs()]);
       setStaff(s.staff);
+      if (typeof s.scannerSleepSeconds === 'number') setSleepSeconds(s.scannerSleepSeconds);
       setLogs(l.logs);
     } catch (err) {
       onError?.(err);
@@ -82,6 +93,22 @@ export default function AdminGateStaff({ onNotify, onError }) {
     }
   };
 
+  const changeSleep = async (value) => {
+    const previous = sleepSeconds;
+    setSleepSeconds(value);
+    try {
+      await adminApi.updateSettings({ scannerSleepSeconds: value });
+      onNotify?.(
+        value
+          ? `Scanners now sleep after ${SLEEP_OPTIONS.find((o) => o.value === value)?.label.replace('After ', '')} idle`
+          : 'Scanners will never sleep'
+      );
+    } catch (err) {
+      setSleepSeconds(previous);
+      onError?.(err);
+    }
+  };
+
   const resetPassword = (member) => {
     const password = window.prompt(
       `New password for ${member.name} (at least 8 characters):`,
@@ -114,6 +141,34 @@ export default function AdminGateStaff({ onNotify, onError }) {
           <span>Open</span>
           <ExternalLink className="w-3.5 h-3.5" />
         </a>
+      </section>
+
+      {/* Auto-sleep */}
+      <section className="rounded-inner-panel bg-white border border-rule p-4 flex flex-wrap items-center justify-between gap-3 shadow-culture-card">
+        <div className="flex items-start gap-3">
+          <Moon className="w-5 h-5 text-active-green mt-0.5 shrink-0" />
+          <div>
+            <h3 className="text-base font-semibold text-ink">Scanner auto-sleep</h3>
+            <p className="text-xs text-muted">
+              Turns the scanner camera off when nobody scans or taps for this long, to save
+              battery. Staff tap once to wake it. Applies to open scanners within about 10 seconds.
+            </p>
+          </div>
+        </div>
+        <select
+          value={sleepSeconds}
+          onChange={(e) => changeSleep(Number(e.target.value))}
+          className="h-10 px-3 rounded-[6px] bg-white border border-input-edge text-sm text-ink"
+        >
+          {!SLEEP_OPTIONS.some((o) => o.value === sleepSeconds) && (
+            <option value={sleepSeconds}>After {sleepSeconds} seconds</option>
+          )}
+          {SLEEP_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
       </section>
 
       {/* Create */}

@@ -71,6 +71,7 @@ export const adminApi = {
     admin(`/tiers/${encodeURIComponent(id)}`, { method: 'PUT', body: patch }),
   addTier: (tier) => admin('/tiers', { method: 'POST', body: tier }),
   deleteTier: (id) => admin(`/tiers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  updateSettings: (patch) => admin('/settings', { method: 'PUT', body: patch }),
   setReconciliation: (enabled) =>
     admin('/settings', { method: 'PUT', body: { reconciliationEnabled: enabled } }),
   analytics: () => admin('/analytics'),

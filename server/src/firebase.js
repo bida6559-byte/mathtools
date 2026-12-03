@@ -37,6 +37,8 @@ export const refs = {
   staff: () => db.collection('staff'),
   staffMember: (uid) => db.collection('staff').doc(uid),
   scanLogs: () => db.collection('scanLogs'),
+  // One doc per person who scans: their latest scans + counts, shared by all their devices.
+  scanFeed: (uid) => db.collection('scanFeeds').doc(uid),
   analyticsSummary: () => db.doc('analytics/summary'),
   analyticsEvents: () => db.collection('analyticsEvents'),
   analyticsVisitors: () => db.collection('analyticsVisitors'),

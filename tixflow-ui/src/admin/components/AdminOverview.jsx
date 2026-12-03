@@ -6,7 +6,6 @@ import {
   Users,
   Search,
   CheckCircle2,
-  Clock,
 } from 'lucide-react';
 
 const money = (n) =>
@@ -199,18 +198,13 @@ export default function AdminOverview({ event, tiers, passRecords, revenue }) {
                 </p>
               </div>
 
-              {pass.checkedIn ? (
+              {pass.checkedIn && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-mint text-active-green text-xs font-semibold shrink-0">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>
                     {pass.checkedInAt || 'In'}
                     {pass.checkedInBy ? ` · ${pass.checkedInBy}` : ''}
                   </span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-paper border border-rule text-muted text-xs font-medium shrink-0">
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>Pending</span>
                 </span>
               )}
             </div>

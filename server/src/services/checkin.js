@@ -4,6 +4,7 @@ import { isValidQrSignature, normalizePassRef } from '../lib/codes.js';
 import { formatTime } from '../lib/format.js';
 
 const INVALID_MESSAGE = 'Pass not found. Please check the reference code.';
+const FEED_SIZE = 50;
 
 /**
  * Verifies a scanned QR payload or typed reference code, admits the holder
@@ -95,8 +96,32 @@ export async function checkInPass(code, staff, meta = {}) {
     method: meta.method === 'manual' ? 'manual' : 'camera',
     at: FieldValue.serverTimestamp(),
   };
+  const logRef = refs.scanLogs().doc();
+  const feedEntry = {
+    id: logRef.id,
+    status: log.status,
+    refCode: log.refCode,
+    attendee: log.attendee,
+    tierName: log.tierName,
+    method: log.method,
+    at: Date.now(),
+  };
+
   await Promise.all([
-    refs.scanLogs().add(log),
+    logRef.set(log),
+    // The scanner's own feed: same history and counts on every device they use.
+    // A transaction so two devices scanning at once don't overwrite each other.
+    db.runTransaction(async (tx) => {
+      const feedRef = refs.scanFeed(staff.uid);
+      const feed = (await tx.get(feedRef)).data() || {};
+      tx.set(feedRef, {
+        name: staff.name,
+        recent: [feedEntry, ...(feed.recent || [])].slice(0, FEED_SIZE),
+        scanCount: (feed.scanCount || 0) + 1,
+        admittedCount: (feed.admittedCount || 0) + (result.status === 'valid' ? 1 : 0),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }),
     staff.role === 'scanner'
       ? refs.staffMember(staff.uid).set(
           {

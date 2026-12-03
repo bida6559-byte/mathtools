@@ -105,5 +105,6 @@ async function staffCall(path, options = {}) {
 
 export const scanApi = {
   me: () => staffCall('/me'),
+  feed: () => staffCall('/feed'),
   checkIn: (code, method) => staffCall('/checkin', { method: 'POST', body: { code, method } }),
 };

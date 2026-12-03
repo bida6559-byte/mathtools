@@ -14,6 +14,7 @@ rules_version = '2';
 //   passes/{refCode}                  issued passes, check-in times
 //   staff/{uid}                       gate-staff accounts (scanner portal) + scan counts
 //   scanLogs/{id}                     every gate scan: who scanned which pass, result, time
+//   scanFeeds/{uid}                   each scanner's latest scans + counts (shared by their devices)
 //   analytics/summary                 funnel counters
 //   analyticsEvents/{id}              recent activity feed
 //   analyticsVisitors/{visitorId}     unique-visitor markers

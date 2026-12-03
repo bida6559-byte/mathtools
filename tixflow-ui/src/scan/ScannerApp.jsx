@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebas
 import jsQR from 'jsqr';
 import {
   AlertTriangle,
+  ArrowLeft,
   Camera,
   CheckCircle2,
   Keyboard,
@@ -196,14 +197,47 @@ function Scanner({ staff, onStaffUpdate }) {
   const detectorRef = useRef(null);
   const wakeLockRef = useRef(null);
   const scanFrameRef = useRef(null);
+  const pausedRef = useRef(false);
 
   const [cameraState, setCameraState] = useState('starting'); // starting | on | error
   const [cameraError, setCameraError] = useState('');
   const [result, setResult] = useState(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualCode, setManualCode] = useState('');
-  const [recent, setRecent] = useState([]);
+  const [recent, setRecent] = useState([]); // from the server: same on every device
   const [online, setOnline] = useState(navigator.onLine !== false);
+
+  // Don't read QR codes while the code-entry overlay or a result is on screen.
+  useEffect(() => {
+    pausedRef.current = manualOpen || Boolean(result);
+  }, [manualOpen, result]);
+
+  // This person's scan history + counts live on the server, so they follow
+  // them across devices. Refresh on open, every 10s while visible, and after each scan.
+  const loadFeed = useCallback(async () => {
+    try {
+      const feed = await scanApi.feed();
+      setRecent(feed.recent);
+      onStaffUpdate((s) =>
+        s ? { ...s, admittedCount: feed.admittedCount, scanCount: feed.scanCount } : s
+      );
+    } catch {
+      // Keep showing the last known history; the next refresh will retry.
+    }
+  }, [onStaffUpdate]);
+
+  useEffect(() => {
+    loadFeed();
+    const timer = setInterval(() => {
+      if (!document.hidden) loadFeed();
+    }, 10_000);
+    const onVisible = () => !document.hidden && loadFeed();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [loadFeed]);
 
   useEffect(() => {
     const up = () => setOnline(true);
@@ -224,20 +258,22 @@ function Scanner({ staff, onStaffUpdate }) {
         const res = await scanApi.checkIn(code, method);
         beep(res.status === 'valid' ? 'valid' : 'bad');
         setResult({ ...res, shownAt: Date.now() });
-        setRecent((prev) =>
-          [
-            {
-              id: Date.now(),
-              status: res.status,
-              name: res.pass?.attendee || res.code || 'Unknown code',
-              tier: res.pass?.tierName,
-            },
-            ...prev,
-          ].slice(0, 8)
-        );
+        // Show it instantly, then sync with the server's copy (which includes other devices).
+        setRecent((prev) => [
+          {
+            id: `local-${Date.now()}`,
+            status: res.status,
+            attendee: res.pass?.attendee || null,
+            tierName: res.pass?.tierName || null,
+            refCode: res.pass?.refCode || res.code || null,
+            time: 'now',
+          },
+          ...prev,
+        ]);
         if (res.status === 'valid') {
           onStaffUpdate((s) => (s ? { ...s, admittedCount: (s.admittedCount || 0) + 1 } : s));
         }
+        loadFeed();
       } catch (err) {
         if (err.status === 401) {
           signOut(auth).catch(() => {});
@@ -256,7 +292,7 @@ function Scanner({ staff, onStaffUpdate }) {
         busyRef.current = false;
       }
     },
-    [onStaffUpdate]
+    [onStaffUpdate, loadFeed]
   );
 
   const stopCamera = useCallback(() => {
@@ -270,7 +306,7 @@ function Scanner({ staff, onStaffUpdate }) {
   const scanFrame = useCallback(async () => {
     const video = videoRef.current;
     if (!video || !streamRef.current) return;
-    if (!busyRef.current && video.readyState >= 2) {
+    if (!busyRef.current && !pausedRef.current && video.readyState >= 2) {
       let code = null;
       try {
         if (detectorRef.current) {
@@ -368,17 +404,31 @@ function Scanner({ staff, onStaffUpdate }) {
     return () => clearTimeout(timer);
   }, [result]);
 
-  const submitManual = (e) => {
-    e.preventDefault();
-    if (!manualCode.trim()) return;
-    verify(manualCode.trim(), 'manual');
+  const closeManual = () => {
     setManualCode('');
     setManualOpen(false);
   };
 
+  const submitManual = (e) => {
+    e.preventDefault();
+    const code = manualCode.trim();
+    if (!code) return;
+    closeManual();
+    verify(code, 'manual');
+  };
+
+  // Escape closes the code-entry overlay.
+  useEffect(() => {
+    if (!manualOpen) return undefined;
+    const onKey = (e) => e.key === 'Escape' && closeManual();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [manualOpen]);
+
   return (
-    <div className="min-h-[100dvh] w-full bg-forest text-white flex flex-col">
-      <header className="px-4 py-3 flex items-center justify-between gap-3 border-b border-moss">
+    // Fixed full-screen layout: header and camera never move; only the scan list scrolls.
+    <div className="h-[100dvh] w-full bg-forest text-white flex flex-col overflow-hidden">
+      <header className="shrink-0 px-4 py-3 flex items-center justify-between gap-3 border-b border-moss">
         <div className="flex items-center gap-2.5 min-w-0">
           <img src="/logo.jpg" alt="" className="w-9 h-9 rounded-full bg-white p-0.5 object-contain shrink-0" />
           <div className="min-w-0">
@@ -402,14 +452,18 @@ function Scanner({ staff, onStaffUpdate }) {
       </header>
 
       {!online && (
-        <div className="bg-red-600 text-white text-xs font-semibold px-4 py-2 flex items-center justify-center gap-2">
+        <div className="shrink-0 bg-red-600 text-white text-xs font-semibold px-4 py-2 flex items-center justify-center gap-2">
           <WifiOff className="w-3.5 h-3.5" />
           <span>Offline: passes cannot be verified until the connection returns.</span>
         </div>
       )}
 
-      <main className="flex-1 w-full max-w-md mx-auto px-4 py-4 space-y-4">
-        <div className="relative rounded-inner-panel overflow-hidden bg-black aspect-square border border-moss">
+      {/* Camera block: fixed size, always in the same place */}
+      <div className="shrink-0 w-full max-w-md mx-auto px-4 pt-4 space-y-3">
+        <div
+          className="relative mx-auto rounded-inner-panel overflow-hidden bg-black aspect-square border border-moss"
+          style={{ width: 'min(100%, 44dvh)' }}
+        >
           <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
           <canvas ref={canvasRef} className="hidden" />
           {cameraState === 'on' && (
@@ -438,52 +492,99 @@ function Scanner({ staff, onStaffUpdate }) {
 
         <p className="text-center text-sm text-mint/85">Point the camera at the ticket&apos;s QR code</p>
 
-        {manualOpen ? (
-          <form onSubmit={submitManual} className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => setManualOpen(true)}
+          className="w-full h-11 rounded-action bg-white/10 hover:bg-white/15 text-sm font-medium inline-flex items-center justify-center gap-2"
+        >
+          <Keyboard className="w-4 h-4" />
+          <span>Type a ticket code instead</span>
+        </button>
+      </div>
+
+      {/* Scan history: the only part that scrolls */}
+      <section className="flex-1 min-h-0 w-full max-w-md mx-auto px-4 pt-4 flex flex-col">
+        <h2 className="shrink-0 pb-2 text-xs uppercase tracking-wider text-sage flex items-center justify-between">
+          <span>Your scans</span>
+          <span className="normal-case tracking-normal">
+            {staff?.scanCount || 0} total · all your devices
+          </span>
+        </h2>
+        <ul className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-1.5 pb-4">
+          {recent.length === 0 ? (
+            <li className="text-sm text-sage py-2">No scans yet.</li>
+          ) : (
+            recent.map((r) => (
+              <li
+                key={r.id}
+                className="flex items-center justify-between gap-3 px-3 py-2 rounded-inner-panel bg-white/8 text-sm"
+              >
+                <span className="min-w-0 truncate">
+                  {r.attendee || r.refCode || 'Unknown code'}
+                  {r.tierName ? <span className="text-sage"> · {r.tierName}</span> : null}
+                </span>
+                <span className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] text-sage tabular-nums">{r.time}</span>
+                  <StatusPill status={r.status} />
+                </span>
+              </li>
+            ))
+          )}
+        </ul>
+      </section>
+
+      {/* Code entry: blurs everything behind it and shows only the input */}
+      {manualOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Type a ticket code"
+          className="fixed inset-0 z-40 bg-forest/55 backdrop-blur-md flex items-start justify-center px-5 pt-[20dvh]"
+        >
+          <form onSubmit={submitManual} className="w-full max-w-sm space-y-3">
+            <label htmlFor="manual-code" className="block text-center text-sm text-mint">
+              Type the code shown under the ticket&apos;s QR
+            </label>
             <input
+              id="manual-code"
               autoFocus
               autoCapitalize="characters"
               autoCorrect="off"
+              spellCheck={false}
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value)}
               placeholder="TK-XXXXXXX"
-              className="flex-1 h-12 px-4 rounded-action bg-white text-ink text-base font-mono uppercase focus:outline-none focus:ring-2 focus:ring-neon"
+              className="w-full h-14 px-4 rounded-action bg-white text-ink text-xl text-center font-mono uppercase tracking-widest focus:outline-none focus:ring-4 focus:ring-neon/70"
             />
-            <button type="submit" className="h-12 px-5 rounded-action bg-neon text-ink font-semibold text-sm">
-              Check
-            </button>
-          </form>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setManualOpen(true)}
-            className="w-full h-11 rounded-action bg-white/10 hover:bg-white/15 text-sm font-medium inline-flex items-center justify-center gap-2"
-          >
-            <Keyboard className="w-4 h-4" />
-            <span>Type a ticket code instead</span>
-          </button>
-        )}
-
-        {recent.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-xs uppercase tracking-wider text-sage">Your recent scans</h2>
-            <ul className="space-y-1.5">
-              {recent.map((r) => (
-                <li
-                  key={r.id}
-                  className="flex items-center justify-between gap-3 px-3 py-2 rounded-inner-panel bg-white/8 text-sm"
+            {manualCode.trim() ? (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setManualCode('')}
+                  className="h-12 px-5 rounded-action bg-white/15 text-white text-sm font-medium"
                 >
-                  <span className="truncate">
-                    {r.name}
-                    {r.tier ? <span className="text-sage"> · {r.tier}</span> : null}
-                  </span>
-                  <StatusPill status={r.status} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </main>
+                  Clear
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 h-12 rounded-action bg-neon text-ink font-semibold text-base"
+                >
+                  Check ticket
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={closeManual}
+                className="w-full h-12 rounded-action bg-white/15 hover:bg-white/25 text-white text-sm font-medium inline-flex items-center justify-center gap-2"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back to scanner</span>
+              </button>
+            )}
+          </form>
+        </div>
+      )}
 
       {result && <ResultOverlay result={result} onDismiss={() => setResult(null)} />}
     </div>

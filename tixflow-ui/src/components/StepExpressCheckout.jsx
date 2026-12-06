@@ -151,7 +151,7 @@ export default function StepExpressCheckout({
               htmlFor="buyer-email"
               className="block text-xs font-medium text-muted mb-1"
             >
-              Email (for backup pass)
+              Email (we’ll send your passes here)
             </label>
             <input
               id="buyer-email"

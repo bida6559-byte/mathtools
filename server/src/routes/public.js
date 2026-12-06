@@ -19,6 +19,7 @@ import {
   refreshOrder,
   serializeOrderStatus,
 } from '../services/orders.js';
+import { queueOrderEmail } from '../services/passEmail.js';
 
 export const publicRouter = Router();
 
@@ -97,6 +98,7 @@ publicRouter.get('/orders/:reference', statusLimiter, async (req, res) => {
 
   const order = await refreshOrder(parsed.data);
   if (!order) throw new HttpError(404, 'Order not found.');
+  queueOrderEmail(order); // no-op once the passes have been emailed
 
   const passes = order.status === 'paid' ? await getPassesForOrder(order) : [];
   res.set('Cache-Control', 'no-store');

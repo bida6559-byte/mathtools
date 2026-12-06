@@ -55,6 +55,10 @@ export const fetchOrder = (reference) =>
 export const recoverPasses = (idToken) =>
   apiFetch('/api/recover/passes', { method: 'POST', token: idToken });
 
+/** Emails every pass bought with this address to that address (same reply whether or not any exist). */
+export const recoverPassesByEmail = (email) =>
+  apiFetch('/api/recover/email', { method: 'POST', body: { email } });
+
 // ---- Admin -----------------------------------------------------------------
 // The signed-in Firebase user's ID token is sent on every call; the API checks
 // it and requires the { admin: true } custom claim.

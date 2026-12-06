@@ -42,6 +42,8 @@ export const refs = {
   // Site images: bytes in media/{slot}, small metadata (versions) in config/media.
   media: (slot) => db.collection('media').doc(slot),
   mediaInfo: () => db.doc('config/media'),
+  // One doc per recovery email address (keyed by a hash): limits how often we mail it.
+  recoveryRequest: (key) => db.collection('recoveryRequests').doc(key),
   analyticsSummary: () => db.doc('analytics/summary'),
   analyticsEvents: () => db.collection('analyticsEvents'),
   analyticsVisitors: () => db.collection('analyticsVisitors'),

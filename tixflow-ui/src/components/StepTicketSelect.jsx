@@ -66,7 +66,7 @@ export default function StepTicketSelect({
                   Pass Recovery Available
                 </p>
                 <p className="text-[11px] text-body/80 truncate">
-                  Can&apos;t find your ticket? Recover via email OTP
+                  Can&apos;t find your ticket? We&apos;ll email it to you
                 </p>
               </div>
             </div>
@@ -177,7 +177,7 @@ export default function StepTicketSelect({
                   Pass Recovery Available
                 </p>
                 <p className="text-[11px] text-body/80 truncate">
-                  Can&apos;t find your ticket? Recover via email OTP
+                  Can&apos;t find your ticket? We&apos;ll email it to you
                 </p>
               </div>
             </div>

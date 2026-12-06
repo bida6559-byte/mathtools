@@ -41,6 +41,19 @@ if (!firebaseServiceAccount && !usingEmulator && !process.env.GOOGLE_APPLICATION
   );
 }
 
+// Ticket emails (optional): pick whichever API key is set. Without one, passes
+// are still issued and shown on screen, just not emailed.
+const brevoKey = process.env.BREVO_API_KEY?.trim();
+const resendKey = process.env.RESEND_API_KEY?.trim();
+const emailFrom = process.env.EMAIL_FROM?.trim() || '';
+const emailProvider = brevoKey ? 'brevo' : resendKey ? 'resend' : null;
+if (emailProvider && !emailFrom) {
+  throw new Error('EMAIL_FROM is required when BREVO_API_KEY or RESEND_API_KEY is set');
+}
+if (!emailProvider) {
+  console.warn('[config] No BREVO_API_KEY or RESEND_API_KEY: tickets will NOT be emailed to buyers.');
+}
+
 export const config = {
   isProd,
   port: Number(process.env.PORT) || 4000,
@@ -57,6 +70,16 @@ export const config = {
   publicFrontendUrl: frontendUrls[0],
 
   qrSecret: secret('QR_SIGNING_SECRET'),
+
+  email: {
+    provider: emailProvider,
+    apiKey: brevoKey || resendKey || '',
+    fromAddress: emailFrom,
+    fromName: process.env.EMAIL_FROM_NAME?.trim() || 'GPM Dinner Tickets',
+  },
+  // This API's public address, for QR images shown inside emails. Render sets
+  // RENDER_EXTERNAL_URL automatically. Without it, QR codes are only attached.
+  publicApiUrl: (process.env.PUBLIC_API_URL || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, ''),
 
   // Gate staff sign in with a username; Firebase Auth needs an email, so the
   // username is mapped to <username>@<this domain>. No mail is ever sent there.

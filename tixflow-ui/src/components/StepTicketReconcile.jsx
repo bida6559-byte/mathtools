@@ -1,18 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Mail, MailCheck, ArrowRight, RotateCcw } from 'lucide-react';
-import {
-  sendSignInLinkToEmail,
-  signInWithEmailLink,
-  signOut,
-} from 'firebase/auth';
-import { auth, isRecoveryLink } from '../lib/firebase';
-import { recoverPasses } from '../lib/api';
+import { recoverPassesByEmail } from '../lib/api';
 
 const EMAIL_KEY = 'gpm_recover_email';
+// Older recovery emails used a Firebase sign-in link; strip its parameters if one is opened.
 const LINK_PARAMS = ['apiKey', 'oobCode', 'mode', 'continueUrl', 'lang', 'tenantId', 'recover'];
 
 function clearLinkParams() {
   const url = new URL(window.location.href);
+  if (!LINK_PARAMS.some((p) => url.searchParams.has(p))) return;
   LINK_PARAMS.forEach((p) => url.searchParams.delete(p));
   window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
 }
@@ -22,103 +18,48 @@ const inputClass =
 const primaryButton =
   'w-full h-12 rounded-action bg-neon hover:bg-neon-hover disabled:opacity-60 text-ink font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors';
 
-export default function StepTicketReconcile({ onPassesRecovered, onNotify, onBack }) {
-  const fromLink = isRecoveryLink();
-  // 'email' → 'sent' (check inbox) ; arriving from the link → 'confirm'
-  const [stage, setStage] = useState(fromLink ? 'confirm' : 'email');
+/**
+ * Pass recovery: the buyer enters their checkout email and we email them
+ * every pass bought with it. Only the inbox owner sees the passes.
+ */
+export default function StepTicketReconcile({ onNotify, onBack }) {
+  const [stage, setStage] = useState('email'); // 'email' → 'sent'
   const [email, setEmail] = useState(() => localStorage.getItem(EMAIL_KEY) || '');
   const [busy, setBusy] = useState(false);
-  const autoTried = useRef(false);
 
-  const sendLink = async () => {
-    setBusy(true);
-    try {
-      await sendSignInLinkToEmail(auth, email.trim(), {
-        url: `${window.location.origin}/?recover=1`,
-        handleCodeInApp: true,
-      });
-      localStorage.setItem(EMAIL_KEY, email.trim());
-      setStage('sent');
-      onNotify?.(`Link sent to ${email.trim()}`, 'success');
-    } catch (err) {
-      onNotify?.(
-        err.code === 'auth/invalid-email'
-          ? 'Please enter a valid email address.'
-          : 'Could not send the link. Please try again shortly.',
-        'error'
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const completeSignIn = async (address) => {
-    setBusy(true);
-    try {
-      const cred = await signInWithEmailLink(auth, address.trim(), window.location.href);
-      const idToken = await cred.user.getIdToken();
-      const { passes } = await recoverPasses(idToken);
-      localStorage.removeItem(EMAIL_KEY);
-      clearLinkParams();
-      if (passes.length === 0) {
-        onNotify?.(`No tickets found for ${address.trim()}. Check the email used at checkout.`, 'error');
-        setStage('email');
-        return;
-      }
-      onPassesRecovered(passes);
-      onNotify?.(`Found ${passes.length} ${passes.length === 1 ? 'ticket' : 'tickets'}!`, 'success');
-    } catch (err) {
-      const expired = err.code === 'auth/invalid-action-code' || err.code === 'auth/expired-action-code';
-      onNotify?.(
-        expired
-          ? 'This link has expired or was already used. Please request a new one.'
-          : err.code === 'auth/invalid-email'
-            ? 'That email does not match the one the link was sent to.'
-            : err.message || 'Could not verify the link.',
-        'error'
-      );
-      if (expired) {
-        clearLinkParams();
-        setStage('email');
-      }
-    } finally {
-      // The buyer doesn't keep a session; the token was only needed once.
-      signOut(auth).catch(() => {});
-      setBusy(false);
-    }
-  };
-
-  // Opened the link on the same device: we already know the email, finish automatically.
-  useEffect(() => {
-    if (stage === 'confirm' && email && !autoTried.current) {
-      autoTried.current = true;
-      completeSignIn(email);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stage]);
-
-  if (!auth) {
-    return (
-      <div className="py-8 text-center text-sm text-muted">
-        Pass recovery is not available right now.
-      </div>
-    );
-  }
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (!email.trim() || !email.includes('@')) {
+  const sendPasses = async () => {
+    const address = email.trim();
+    if (!address || !address.includes('@')) {
       onNotify?.('Please enter a valid email address.', 'error');
       return;
     }
-    if (stage === 'confirm') completeSignIn(email);
-    else sendLink();
+    setBusy(true);
+    try {
+      await recoverPassesByEmail(address);
+      localStorage.setItem(EMAIL_KEY, address);
+      clearLinkParams();
+      setStage('sent');
+    } catch (err) {
+      onNotify?.(err.message || 'Could not send the email. Please try again shortly.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    sendPasses();
   };
 
   const headings = {
-    email: ['Find Your Pass', 'Can’t find your downloaded ticket? Enter the email you used at checkout and we’ll send you a secure sign-in link.'],
-    sent: ['Check Your Inbox', `We sent a link to ${email.trim()}. Open it on this device to see your passes. Check spam if it doesn’t arrive within a minute.`],
-    confirm: ['Confirm Your Email', busy ? 'Verifying your link…' : 'Enter the email address the link was sent to.'],
+    email: [
+      'Find Your Pass',
+      'Lost your ticket? Enter the email you used at checkout and we’ll email your passes to you again.',
+    ],
+    sent: [
+      'Check Your Inbox',
+      `If ${email.trim()} was used to buy tickets, your passes are on their way. Check your spam folder if nothing arrives within a few minutes.`,
+    ],
   };
   const [title, description] = headings[stage];
 
@@ -127,7 +68,7 @@ export default function StepTicketReconcile({ onPassesRecovered, onNotify, onBac
       <section className="rounded-outer-shell bg-white border border-rule p-5 sm:p-6 space-y-5 shadow-culture-card">
         <div className="space-y-1.5">
           <span className="inline-block px-2.5 py-0.5 rounded-full bg-mint text-active-green text-[11px] font-semibold uppercase tracking-wide">
-            Ticket Reconciliation
+            Ticket Recovery
           </span>
           <h1 className="font-display text-3xl uppercase tracking-tight text-ink">{title}</h1>
           <p className="text-sm text-body/80 leading-relaxed">{description}</p>
@@ -138,22 +79,26 @@ export default function StepTicketReconcile({ onPassesRecovered, onNotify, onBac
             <div className="flex justify-center py-2">
               <MailCheck className="w-10 h-10 text-active-green" aria-hidden="true" />
             </div>
+            <p className="text-xs text-muted text-center leading-relaxed">
+              Open the email and tap <strong>Open my passes online</strong> to save them on this device again, or
+              show the QR code from the email at the gate.
+            </p>
             <div className="flex items-center justify-between text-xs pt-1">
               <button
                 type="button"
                 onClick={() => setStage('email')}
                 className="text-muted hover:text-ink font-medium transition-colors"
               >
-                Change email
+                Use a different email
               </button>
               <button
                 type="button"
-                onClick={sendLink}
+                onClick={sendPasses}
                 disabled={busy}
                 className="inline-flex items-center gap-1 text-active-green font-semibold hover:underline disabled:opacity-60"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>Resend link</span>
+                <span>{busy ? 'Sending…' : 'Send again'}</span>
               </button>
             </div>
           </div>
@@ -179,15 +124,7 @@ export default function StepTicketReconcile({ onPassesRecovered, onNotify, onBac
             </div>
 
             <button type="submit" disabled={busy} className={primaryButton}>
-              <span>
-                {stage === 'confirm'
-                  ? busy
-                    ? 'Verifying…'
-                    : 'Verify & Fetch Tickets'
-                  : busy
-                    ? 'Sending…'
-                    : 'Email Me a Link'}
-              </span>
+              <span>{busy ? 'Sending…' : 'Email My Passes'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
@@ -197,7 +134,7 @@ export default function StepTicketReconcile({ onPassesRecovered, onNotify, onBac
           <button
             type="button"
             onClick={() => {
-              if (stage === 'confirm') clearLinkParams();
+              clearLinkParams();
               onBack();
             }}
             className="text-xs font-medium text-muted hover:text-ink transition-colors"

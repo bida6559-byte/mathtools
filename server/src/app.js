@@ -9,6 +9,7 @@ import { publicRouter } from './routes/public.js';
 import { recoverRouter } from './routes/recover.js';
 import { scanRouter } from './routes/scan.js';
 import { mediaRouter } from './routes/media.js';
+import { qrRouter } from './routes/qr.js';
 import { webhookRouter } from './routes/webhook.js';
 
 export function createApp() {
@@ -55,6 +56,7 @@ export function createApp() {
   app.use(express.json({ limit: '32kb' }));
 
   app.use('/api/media', mediaRouter);
+  app.use('/api/qr', qrRouter);
   app.use('/api', publicRouter);
   app.use('/api/recover', recoverRouter);
   app.use('/api/admin', adminRouter);

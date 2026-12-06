@@ -10,7 +10,7 @@ import StepExpressCheckout from './components/StepExpressCheckout';
 import StepUssdProcessing from './components/StepUssdProcessing';
 import StepDigitalPass from './components/StepDigitalPass';
 import StepTicketReconcile from './components/StepTicketReconcile';
-import { firebaseConfigured, isRecoveryLink } from './lib/firebase';
+import { isRecoveryLink } from './lib/firebase';
 import { trackPageView, trackClick } from './utils/analyticsTracker';
 import { createOrder } from './lib/api';
 import { refreshCatalog, useCatalogSync } from './lib/syncEngine';
@@ -164,7 +164,7 @@ export default function App() {
       setReturnReference(null);
       clearReturnParams();
       setStep(4);
-      showToast('Payment confirmed — your passes are ready!', 'success');
+      showToast('Payment confirmed — your passes are ready! A copy is on its way to your email.', 'success');
     },
     [showToast, rememberPasses]
   );
@@ -309,7 +309,7 @@ export default function App() {
             subtotal={subtotal}
             totalTickets={totalTickets}
             onProceed={handleProceedToCheckout}
-            reconciliationEnabled={catalog.reconciliationEnabled && firebaseConfigured}
+            reconciliationEnabled={catalog.reconciliationEnabled}
             onRecoverPass={() => {
               trackClick('Ticket Reconciliation Link');
               setStep('reconcile');
@@ -319,11 +319,6 @@ export default function App() {
 
         {step === 'reconcile' && (
           <StepTicketReconcile
-            onPassesRecovered={(passes) => {
-              setIssuedPasses(passes);
-              rememberPasses(passes);
-              setStep(4);
-            }}
             onNotify={showToast}
             onBack={() => setStep(1)}
           />

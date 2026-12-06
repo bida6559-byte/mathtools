@@ -56,6 +56,9 @@ export default function StepDigitalPass({
         <p className="text-sm font-medium">
           Payment confirmed! {issuedPasses.length}{' '}
           {issuedPasses.length === 1 ? 'pass' : 'passes'} ready for entry.
+          <span className="block text-xs font-normal text-body/80">
+            A copy is also in your email, so you can get it back if it disappears from this device.
+          </span>
         </p>
       </div>
 

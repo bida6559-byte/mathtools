@@ -27,6 +27,15 @@ services:
         generateValue: true    # never change after passes are issued, or old QR codes stop verifying
       - key: SERVICE_FEE_BPS
         value: "500"
+      # Ticket emails (see DEPLOY.md §6b). Set ONE of the two API keys.
+      - key: BREVO_API_KEY
+        sync: false            # Brevo → SMTP & API → API keys (leave blank if using Resend)
+      - key: RESEND_API_KEY
+        sync: false            # Resend → API Keys (leave blank if using Brevo)
+      - key: EMAIL_FROM
+        sync: false            # verified sender address, e.g. tickets@yourchurch.org
+      - key: EMAIL_FROM_NAME
+        value: GPM Dinner Tickets
 
   # ---- Ticket site + admin console (static Vite build) ----------------------
   - type: web

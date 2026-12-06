@@ -28,7 +28,7 @@ export function normalizePassRef(input) {
   return trimmed.startsWith('#') ? trimmed : `#${trimmed}`;
 }
 
-function signRef(ref) {
+export function signRef(ref) {
   return crypto.createHmac('sha256', config.qrSecret).update(ref).digest('base64url').slice(0, 22);
 }
 

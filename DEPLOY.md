@@ -26,7 +26,8 @@ Browser ──(only Firebase Auth)──▶ Firebase Auth
 - **Passes appear only after verified payment.** The API checks the Paystack webhook signature, re-verifies the transaction with Paystack, and requires the amount and currency to match the order before creating passes.
 - **Passes can't be forged.** Codes are random (`#TK-7KQ2M9X`), and each QR code carries an HMAC signature that the gate scanner checks on the server.
 - **Only flagged admins get in.** Admin endpoints need a Firebase ID token whose account has the custom claim `admin: true`, which you grant with a script. Any other signed-in user gets `403`.
-- **Pass recovery proves inbox ownership.** The buyer receives a Firebase sign-in link at the checkout email, and the API only returns passes bought with that verified address.
+- **Passes are emailed to the buyer.** After payment the API emails every pass (with its QR code) to the checkout address, once.
+- **Pass recovery only emails the inbox owner.** "Recover Pass" takes an email address and emails the passes bought with it *to that address*. The page gives the same answer whether or not tickets exist, so it can't be used to look up who bought tickets. Each address can be mailed at most once every 2 minutes and 5 times a day.
 
 ---
 
@@ -117,13 +118,29 @@ Render adds a suffix if a name is taken. Check the real URLs at the top of each 
 - **Test Webhook URL:** `https://<gpm-api URL>/api/paystack/webhook`
 - **Callback URL:** leave blank. The API sets it on each transaction from `FRONTEND_URL`.
 
+## 6b. Ticket emails
+
+Buyers get their passes by email after paying, and **Recover Pass** re-sends them. Render's free plan blocks normal (SMTP) email, so the API uses an email **HTTP API**. Pick one:
+
+| Provider | Free tier | Setup |
+|---|---|---|
+| **Brevo** (easiest) | 300 emails/day | Sign up at brevo.com → **Senders, Domains & Dedicated IPs → Senders → Add a sender** with the address you want to send from, and click the confirmation link they email you. Then **SMTP & API → API keys → Generate**. Set `BREVO_API_KEY` and `EMAIL_FROM` (that sender address). |
+| **Resend** | 3,000 emails/month | Needs a domain you control: **Domains → Add domain** and add the DNS records it shows. Then **API Keys → Create**. Set `RESEND_API_KEY` and `EMAIL_FROM` (an address on that domain). |
+
+Set the variables on **gpm-api** (Render → Environment) and redeploy. On boot, the logs say `No BREVO_API_KEY or RESEND_API_KEY` if email is off.
+
+- Each order is emailed once; failures are retried up to 3 times when the buyer's page checks the order. The result is stored on the order as `passEmail` (`sent` / `failed` + `error`).
+- QR codes are attached as PNGs and also shown in the email body, served from `/api/qr/…` on the API. Render provides the API's URL automatically (`RENDER_EXTERNAL_URL`); elsewhere set `PUBLIC_API_URL`.
+- Buyers who paid **before** this was deployed get their email the next time their ticket page checks the order, or they can use **Recover Pass**.
+
 ## 7. Test end to end (test mode)
 
 1. Buy tickets on the site and pay with Paystack's test details (<https://paystack.com/docs/payments/test-payments/>; the usual test card is `4084 0840 8408 4081`, CVV `408`, PIN `0000`, OTP `123456`).
 2. You come back to "Confirming your payment", then your passes appear.
 3. In **Firebase → Firestore**, you can see the order in `orders` and the passes in `passes`.
 4. Open `/admin` and sign in with your Firebase admin account. Check **Buyers**, run a **QR Scan** (a second scan shows *Already checked in*), and use **Config → Save Changes**.
-5. Click **Lost your pass?** on the ticket page, enter the checkout email, and open the emailed link on the same device. Your passes load.
+5. Check the checkout inbox: an email with your passes and their QR codes should arrive within a minute (check spam).
+6. Click **Recover Pass** on the ticket page and enter the checkout email. The passes are emailed again; **Open my passes online** in the email loads them back onto the device.
 
 ---
 
@@ -131,7 +148,7 @@ Render adds a suffix if a name is taken. Check the real URLs at the top of each 
 
 1. Finish Paystack business verification, then set gpm-api `PAYSTACK_SECRET_KEY` to `sk_live_…`. Set the **Live Webhook URL** to the same `/api/paystack/webhook`.
 2. Upgrade **gpm-api to Starter** (about $7/mo) for the sales period. Free instances sleep after 15 minutes and take about a minute to wake.
-3. **Firebase plan:** the free Spark plan's daily Firestore quotas comfortably cover a dinner of a few hundred guests. Check **Firestore → Usage** during peak sales. Email-link sign-ins also have a daily quota on Spark; see **Authentication → Usage**. Switch to Blaze (pay as you go, with a budget alert) if you get close to either.
+3. **Firebase plan:** the free Spark plan's daily Firestore quotas comfortably cover a dinner of a few hundred guests. Check **Firestore → Usage** during peak sales. Switch to Blaze (pay as you go, with a budget alert) if you get close. Also check your email provider’s daily limit (Brevo free: 300/day) against the number of buyers you expect.
 4. **Never change `QR_SIGNING_SECRET`** after selling tickets, or every QR code already issued stops verifying.
 
 ---
@@ -167,8 +184,9 @@ Paystack can't reach localhost for webhooks. That's fine, because the payment is
 | "Cannot reach the server" on the site | Wrong `VITE_API_URL`, or it was set after the last build (clear cache and redeploy). A free API may also be waking up. |
 | CORS error in the browser console | `FRONTEND_URL` doesn't exactly match the site origin |
 | Admin: "does not have admin access" | Run `npm run set-admin -- <email>`, then sign out and back in |
-| Recovery: `auth/unauthorized-continue-uri` | Add the site domain under Authentication → Authorized domains |
-| Recovery: `auth/operation-not-allowed` | Turn on **Email link (passwordless sign-in)** under Email/Password |
+| No ticket email arrives | gpm-api logs: `[email] passes for … failed` shows the provider's reason (usually an unverified `EMAIL_FROM`). The order's `passEmail.error` in Firestore has it too. Check spam. |
+| "Email recovery is not available right now" | Neither `BREVO_API_KEY` nor `RESEND_API_KEY` is set on gpm-api |
+| QR image missing inside the email | The QR PNGs are still attached. To show them inline outside Render, set `PUBLIC_API_URL`. |
 | Paid but stuck on "Confirming" | Tap **Check again**. Look up the reference in Paystack and in `orders` in Firestore, and check gpm-api logs for `[webhook]` lines. |
 
 ---
@@ -178,10 +196,11 @@ Paystack can't reach localhost for webhooks. That's fine, because the payment is
 | Path | Contents |
 |---|---|
 | `config/event` | title, subtitle, date, venue, currency, … |
-| `config/settings` | `reconciliationEnabled` |
+| `config/settings` | `reconciliationEnabled` (turns **Recover Pass** on or off) |
 | `tiers/{id}` | name, `pricePesewas`, capacity, `sold`, `soldOut`, `reservations{orderRef: {quantity, expiresAt}}` |
-| `orders/{reference}` | buyer details, items, totals in pesewas, `status` pending/paid/failed, `passRefs` |
+| `orders/{reference}` | buyer details, items, totals in pesewas, `status` pending/paid/failed, `passRefs`, `passEmail` {status, attempts, sentAt/error} |
 | `passes/{TK-XXXXXXX}` | refCode, orderReference, tier, attendee, email, phone, paymentLabel, `checkedInAt` |
+| `recoveryRequests/{sha256(email)}` | when "Recover Pass" last mailed that address (rate limit) |
 | `analytics/summary`, `analyticsEvents`, `analyticsVisitors` | funnel counters and recent activity |
 
-API endpoints: `GET /api/event` · `POST /api/orders` · `GET /api/orders/:ref` · `POST /api/recover/passes` (Firebase ID token) · `POST /api/analytics` · `POST /api/paystack/webhook` · admin (Firebase ID token with `admin` claim): `/api/admin/me`, `dashboard`, `orders`, `event`, `tiers`, `settings`, `checkin`, `analytics`.
+API endpoints: `GET /api/event` · `POST /api/orders` · `GET /api/orders/:ref` · `POST /api/recover/email` · `GET /api/qr/:code.png` · `POST /api/recover/passes` (older Firebase-link recovery) · `POST /api/analytics` · `POST /api/paystack/webhook` · admin (Firebase ID token with `admin` claim): `/api/admin/me`, `dashboard`, `orders`, `event`, `tiers`, `settings`, `checkin`, `analytics`.

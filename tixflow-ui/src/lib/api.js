@@ -103,6 +103,7 @@ export const adminApi = {
   },
   deleteMedia: (slot) => admin(`/media/${slot}`, { method: 'DELETE' }),
   getMedia: () => admin('/media'),
+  resetSales: (confirm) => admin('/reset-sales', { method: 'POST', body: { confirm } }),
   // Gate staff (scanner portal accounts) and their scan log
   listStaff: () => admin('/staff'),
   createStaff: (staff) => admin('/staff', { method: 'POST', body: staff }),

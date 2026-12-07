@@ -14,7 +14,7 @@ import {
   setWebhook,
   telegramEnabled,
 } from '../lib/telegram.js';
-import { getEvent, getTiers, serializePublicTier } from './catalog.js';
+import { getEvent, getSettings, getTiers, serializePublicTier } from './catalog.js';
 import { createOrder, refreshOrder } from './orders.js';
 import { passQrPng } from './passEmail.js';
 
@@ -139,6 +139,25 @@ async function handleMessage(message) {
   }
   if (command === '/mytickets') return sendMyTickets(chatId);
   if (command === '/help') return sendHelp(chatId);
+  if (command === '/recover') return startRecovery(chatId);
+
+  // Pass recovery: only a contact shared from the buyer's own Telegram account counts.
+  const recoverySession = await loadSession(chatId);
+  if (recoverySession.state === 'recover_phone') {
+    if (!message.contact) {
+      return sendMessage(
+        chatId,
+        'For your security, please tap <b>Share my phone number</b> below. Typed numbers can’t be used for recovery.',
+        { reply_markup: recoverKeyboard() }
+      );
+    }
+    if (message.contact.user_id !== message.from?.id) {
+      return sendMessage(chatId, 'Please share <b>your own</b> number with the button below, not someone else’s contact.', {
+        reply_markup: recoverKeyboard(),
+      });
+    }
+    return recoverByPhone(chatId, message.contact.phone_number);
+  }
 
   const session = await loadSession(chatId);
 
@@ -275,6 +294,10 @@ async function handleCallback(cb) {
     case 'check':
       return checkPayment(chatId, cb, args.join(':'));
 
+    case 'recover':
+      await answerCallbackQuery(cb.id);
+      return startRecovery(chatId);
+
     case 'reset':
       await answerCallbackQuery(cb.id, 'Started over');
       await resetPurchase(chatId);
@@ -304,7 +327,7 @@ async function showTicketMenu(chatId, session, editMessageId) {
     onSale.length ? 'Choose a ticket type:' : 'All tickets are sold out. Thank you!',
     soldOut.length ? `<i>Sold out: ${soldOut.map((t) => escapeHtml(t.name)).join(', ')}</i>` : null,
     '',
-    'Already bought? Tap /mytickets to see your passes.',
+    'Already bought? Tap /mytickets for passes bought here, or /recover for passes bought on the website.',
   ].filter((l) => l !== null);
 
   const keyboard = onSale.map((t) => [
@@ -312,6 +335,7 @@ async function showTicketMenu(chatId, session, editMessageId) {
   ]);
   const inCart = cartCount(session.cart);
   if (inCart) keyboard.push([{ text: `Continue with ${inCart} ticket${inCart === 1 ? '' : 's'}`, callback_data: 'checkout' }]);
+  keyboard.push([{ text: 'Recover passes bought online', callback_data: 'recover' }]);
 
   const text = lines.join('\n');
   const markup = { reply_markup: { inline_keyboard: keyboard } };
@@ -583,6 +607,78 @@ async function sendMyTickets(chatId) {
   return sendPasses(chatId, passes.slice(0, 20), event);
 }
 
+// ---- Pass recovery by phone ------------------------------------------------------
+// For buyers who paid on the website and can't use email recovery. Telegram
+// verifies the phone number of the account that shares its own contact, so a
+// match with the checkout phone proves the passes belong to this person.
+
+const RECOVERY_COOLDOWN_MS = 2 * 60 * 1000;
+
+/** Last 9 digits: matches 024 123 4567, +233 24 123 4567 and 233241234567. */
+const phoneKey = (phone) => String(phone || '').replace(/\D/g, '').slice(-9);
+
+function recoverKeyboard() {
+  return {
+    keyboard: [[{ text: 'Share my phone number', request_contact: true }]],
+    resize_keyboard: true,
+    one_time_keyboard: true,
+  };
+}
+
+async function startRecovery(chatId) {
+  const settings = await getSettings();
+  if (settings.reconciliationEnabled !== true) {
+    return sendMessage(chatId, 'Pass recovery is turned off right now. Please contact the organisers.');
+  }
+  await saveSession(chatId, { state: 'recover_phone' });
+  return sendMessage(
+    chatId,
+    [
+      '<b>Recover your passes</b>',
+      '',
+      'Tap the button below to share the phone number linked to this Telegram account.',
+      'If it matches the number used at checkout, your passes will be sent here.',
+    ].join('\n'),
+    { reply_markup: recoverKeyboard() }
+  );
+}
+
+async function recoverByPhone(chatId, phone) {
+  const session = await loadSession(chatId);
+  await saveSession(chatId, { state: 'idle' });
+  const removeKeyboard = { reply_markup: { remove_keyboard: true } };
+
+  if (Date.now() - (session.lastRecoveryAt || 0) < RECOVERY_COOLDOWN_MS) {
+    return sendMessage(chatId, 'Your passes were just sent above. Please wait a couple of minutes before trying again.', removeKeyboard);
+  }
+  const key = phoneKey(phone);
+  if (key.length < 9) return sendMessage(chatId, 'That phone number couldn’t be read. Please try /recover again.', removeKeyboard);
+
+  // Passes keep the checkout phone; match on the last 9 digits so formats don't matter.
+  const snap = await refs.passes().get();
+  const passes = snap.docs
+    .map((d) => d.data())
+    .filter((p) => phoneKey(p.phone) === key)
+    .sort((a, b) => (a.refCode < b.refCode ? -1 : 1));
+
+  await saveSession(chatId, { lastRecoveryAt: Date.now() });
+  if (!passes.length) {
+    return sendMessage(
+      chatId,
+      'No passes were found for this phone number. If you used a different number at checkout, use <b>Recover Pass</b> on the ticket website with your email instead.',
+      removeKeyboard
+    );
+  }
+
+  const event = await getEvent();
+  await sendMessage(
+    chatId,
+    `Found ${passes.length} ${passes.length === 1 ? 'pass' : 'passes'} for your number. Show the QR code at the gate.`,
+    removeKeyboard
+  );
+  return sendPasses(chatId, passes.slice(0, 20), event);
+}
+
 function sendHelp(chatId) {
   return sendMessage(
     chatId,
@@ -593,7 +689,8 @@ function sendHelp(chatId) {
       '3. Pay securely with Paystack (MoMo or card)',
       '4. Your passes (QR codes) arrive right here',
       '',
-      '/mytickets: show your passes again',
+      '/mytickets: show passes bought in this chat',
+      '/recover: get passes bought on the website (with your phone number)',
       '/cancel: cancel the current purchase',
     ].join('\n')
   );

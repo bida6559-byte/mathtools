@@ -15,6 +15,7 @@ import AdminAnalytics from './components/AdminAnalytics';
 import AdminTicketConfig from './components/AdminTicketConfig';
 import AdminGateStaff from './components/AdminGateStaff';
 import AdminSiteImages from './components/AdminSiteImages';
+import AdminDangerZone from './components/AdminDangerZone';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { adminApi } from '../lib/api';
 import { auth } from '../lib/firebase';
@@ -407,6 +408,11 @@ function AdminConsole({ onSignOut }) {
                       handleError(err);
                     }
                   }}
+                />
+                <AdminDangerZone
+                  onDone={() => refresh({ resetDrafts: true })}
+                  onNotify={(msg) => showToast(msg, 'success')}
+                  onError={handleError}
                 />
               </div>
             )}

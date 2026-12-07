@@ -83,7 +83,8 @@ export function setMyCommands() {
   return call('setMyCommands', {
     commands: [
       { command: 'start', description: 'Buy tickets' },
-      { command: 'mytickets', description: 'Show my passes again' },
+      { command: 'mytickets', description: 'Show passes bought in this chat' },
+      { command: 'recover', description: 'Get passes bought on the website' },
       { command: 'cancel', description: 'Cancel the current purchase' },
       { command: 'help', description: 'How this bot works' },
     ],

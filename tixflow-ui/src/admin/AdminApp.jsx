@@ -365,6 +365,7 @@ function AdminConsole({ onSignOut }) {
                 tiers={data.tiers}
                 passRecords={data.passRecords}
                 revenue={data.revenue}
+                channels={data.channels}
               />
             )}
 

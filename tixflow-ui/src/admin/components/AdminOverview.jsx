@@ -11,7 +11,31 @@ import {
 const money = (n) =>
   (n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export default function AdminOverview({ event, tiers, passRecords, revenue }) {
+function ChannelCard({ title, stats, currency, share, extra }) {
+  return (
+    <div className="rounded-inner-panel bg-paper border border-rule p-3 space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold text-ink">{title}</span>
+        <span className="text-xs font-semibold text-active-green tabular-nums">{share}%</span>
+      </div>
+      <p className="text-xl font-bold text-ink tabular-nums">
+        {currency} {money(stats?.collected)}
+      </p>
+      <p className="text-xs text-muted">
+        {stats?.paidOrders || 0} paid {stats?.paidOrders === 1 ? 'order' : 'orders'} ·{' '}
+        {stats?.tickets || 0} {stats?.tickets === 1 ? 'ticket' : 'tickets'}
+        {extra ? ` · ${extra}` : ''}
+      </p>
+      <div className="h-1.5 w-full rounded-full bg-white border border-rule overflow-hidden">
+        <div className="h-full bg-neon rounded-full" style={{ width: `${share}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export default function AdminOverview({ event, tiers, passRecords, revenue, channels }) {
+  const ticketTotal = (channels?.web?.tickets || 0) + (channels?.telegram?.tickets || 0);
+  const shareOf = (stats) => (ticketTotal ? Math.round(((stats?.tickets || 0) / ticketTotal) * 100) : 0);
   const [query, setQuery] = useState('');
 
   const metrics = useMemo(() => {
@@ -116,6 +140,29 @@ export default function AdminOverview({ event, tiers, passRecords, revenue }) {
         </div>
       </section>
 
+      {/* Sales by channel: website vs Telegram bot */}
+      <section className="rounded-inner-panel bg-white border border-rule p-4 space-y-3 shadow-culture-card">
+        <div>
+          <h2 className="text-base font-semibold text-ink">Sales by channel</h2>
+          <p className="text-xs text-muted">Where buyers paid: the ticket website or the Telegram bot</p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <ChannelCard
+            title="Website"
+            stats={channels?.web}
+            currency={event.currency}
+            share={shareOf(channels?.web)}
+          />
+          <ChannelCard
+            title="Telegram bot"
+            stats={channels?.telegram}
+            currency={event.currency}
+            share={shareOf(channels?.telegram)}
+            extra={`${channels?.telegram?.botUsers || 0} bot ${channels?.telegram?.botUsers === 1 ? 'user' : 'users'}`}
+          />
+        </div>
+      </section>
+
       {/* Tier Sales Breakdown */}
       <section className="rounded-inner-panel bg-white border border-rule p-4 space-y-4 shadow-culture-card">
         <div className="flex items-center justify-between">
@@ -195,6 +242,7 @@ export default function AdminOverview({ event, tiers, passRecords, revenue }) {
                   {pass.tierName} ·{' '}
                   {pass.membership === 'member' ? 'Member' : 'Non-Member'} ·{' '}
                   {pass.paymentMethod}
+                  {pass.channel === 'telegram' ? ' · via Telegram' : ''}
                 </p>
               </div>
 

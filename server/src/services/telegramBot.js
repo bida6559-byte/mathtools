@@ -157,7 +157,7 @@ async function handleMessage(message) {
       return sendMessage(chatId, 'That doesn’t look like a phone number. Tap the button below or type it, e.g. 024 123 4567.');
     }
     await saveSession(chatId, { state: 'email', buyer: { ...session.buyer, phone: parsed.data } });
-    return sendMessage(chatId, '📧 What’s your <b>email address</b>? We’ll also send your passes there.', {
+    return sendMessage(chatId, 'What’s your <b>email address</b>? We’ll also send your passes there.', {
       reply_markup: { remove_keyboard: true },
     });
   }
@@ -181,7 +181,7 @@ async function handleMessage(message) {
   if (session.state === 'awaiting_payment' && session.pendingReference) {
     return sendMessage(chatId, 'Your payment link is above. After paying, tap <b>I’ve paid — check status</b>.', {
       reply_markup: {
-        inline_keyboard: [[{ text: '🔄 I’ve paid — check status', callback_data: `check:${session.pendingReference}` }]],
+        inline_keyboard: [[{ text: 'I’ve paid, check status', callback_data: `check:${session.pendingReference}` }]],
       },
     });
   }
@@ -237,12 +237,12 @@ async function handleCallback(cb) {
         return editMessageText(
           chatId,
           messageId,
-          `Use the same details as last time?\n\n👤 ${escapeHtml(saved.fullName)}\n📱 ${escapeHtml(saved.phone)}\n📧 ${escapeHtml(saved.email)}`,
+          `Use the same details as last time?\n\nName: ${escapeHtml(saved.fullName)}\nPhone: ${escapeHtml(saved.phone)}\nEmail: ${escapeHtml(saved.email)}`,
           {
             reply_markup: {
               inline_keyboard: [
-                [{ text: '✅ Yes, use these', callback_data: 'usesaved' }],
-                [{ text: '✏️ Enter new details', callback_data: 'details' }],
+                [{ text: 'Yes, use these', callback_data: 'usesaved' }],
+                [{ text: 'Enter new details', callback_data: 'details' }],
               ],
             },
           }
@@ -295,11 +295,11 @@ async function showTicketMenu(chatId, session, editMessageId) {
   const soldOut = publicTiers.filter((t) => t.soldOut);
 
   const lines = [
-    `🎟 <b>${escapeHtml(event.title)}</b>`,
+    `<b>${escapeHtml(event.title)}</b>`,
     event.subtitle ? `<i>${escapeHtml(event.subtitle)}</i>` : null,
     '',
-    `📅 ${escapeHtml(event.date)}${event.gatesOpen ? ` · ${escapeHtml(event.gatesOpen)}` : ''}`,
-    `📍 ${escapeHtml(event.venue)}`,
+    `Date: ${escapeHtml(event.date)}${event.gatesOpen ? ` · ${escapeHtml(event.gatesOpen)}` : ''}`,
+    `Venue: ${escapeHtml(event.venue)}`,
     '',
     onSale.length ? 'Choose a ticket type:' : 'All tickets are sold out. Thank you!',
     soldOut.length ? `<i>Sold out: ${soldOut.map((t) => escapeHtml(t.name)).join(', ')}</i>` : null,
@@ -311,7 +311,7 @@ async function showTicketMenu(chatId, session, editMessageId) {
     { text: `${t.name} · ${money(event.currency, t.price)}`, callback_data: `tier:${t.id}` },
   ]);
   const inCart = cartCount(session.cart);
-  if (inCart) keyboard.push([{ text: `✅ Continue with ${inCart} ticket${inCart === 1 ? '' : 's'}`, callback_data: 'checkout' }]);
+  if (inCart) keyboard.push([{ text: `Continue with ${inCart} ticket${inCart === 1 ? '' : 's'}`, callback_data: 'checkout' }]);
 
   const text = lines.join('\n');
   const markup = { reply_markup: { inline_keyboard: keyboard } };
@@ -327,15 +327,15 @@ async function askQuantity(chatId, session, tierId, messageId) {
   const max = Math.min(tier.available, config.maxTicketsPerOrder - otherTickets);
   if (max <= 0) {
     return editMessageText(chatId, messageId, `You can buy at most ${config.maxTicketsPerOrder} tickets per order.`, {
-      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back', callback_data: 'menu' }]] },
+      reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: 'menu' }]] },
     });
   }
 
   const buttons = Array.from({ length: max }, (_, i) => ({ text: String(i + 1), callback_data: `qty:${tierId}:${i + 1}` }));
   const rows = [];
   for (let i = 0; i < buttons.length; i += 5) rows.push(buttons.slice(i, i + 5));
-  if (session.cart?.[tierId]) rows.push([{ text: `🗑 Remove ${tier.name}`, callback_data: `qty:${tierId}:0` }]);
-  rows.push([{ text: '⬅️ Back', callback_data: 'menu' }]);
+  if (session.cart?.[tierId]) rows.push([{ text: `Remove ${tier.name}`, callback_data: `qty:${tierId}:0` }]);
+  rows.push([{ text: 'Back', callback_data: 'menu' }]);
 
   return editMessageText(
     chatId,
@@ -364,26 +364,26 @@ async function cartLines(cart) {
 
 async function showCart(chatId, cart, messageId) {
   const { event, lines, total } = await cartLines(cart);
-  const keyboard = [[{ text: '➕ Add another ticket type', callback_data: 'menu' }]];
-  if (lines.length) keyboard.unshift([{ text: '✅ Continue', callback_data: 'checkout' }]);
-  keyboard.push([{ text: '🗑 Start over', callback_data: 'reset' }]);
+  const keyboard = [[{ text: 'Add another ticket type', callback_data: 'menu' }]];
+  if (lines.length) keyboard.unshift([{ text: 'Continue', callback_data: 'checkout' }]);
+  keyboard.push([{ text: 'Start over', callback_data: 'reset' }]);
   const text = lines.length
-    ? `🛒 <b>Your tickets</b>\n${lines.join('\n')}\n\nEstimated total: <b>${money(event.currency, total)}</b> (incl. ${config.serviceFeeBps / 100}% service fee)`
+    ? `<b>Your tickets</b>\n${lines.join('\n')}\n\nEstimated total: <b>${money(event.currency, total)}</b> (incl. ${config.serviceFeeBps / 100}% service fee)`
     : 'Your cart is empty.';
   return editMessageText(chatId, messageId, text, { reply_markup: { inline_keyboard: keyboard } });
 }
 
 async function startDetails(chatId) {
   await saveSession(chatId, { state: 'name', buyer: {} });
-  return sendMessage(chatId, '👤 What’s the attendee’s <b>full name</b>?', {
+  return sendMessage(chatId, 'What’s the attendee’s <b>full name</b>?', {
     reply_markup: { force_reply: true, input_field_placeholder: 'e.g. Kwame Mensah' },
   });
 }
 
 function askPhone(chatId) {
-  return sendMessage(chatId, '📱 What’s your <b>phone number</b>? Tap the button, or type it.', {
+  return sendMessage(chatId, 'What’s your <b>phone number</b>? Tap the button below, or type it.', {
     reply_markup: {
-      keyboard: [[{ text: '📱 Share my phone number', request_contact: true }]],
+      keyboard: [[{ text: 'Share my phone number', request_contact: true }]],
       resize_keyboard: true,
       one_time_keyboard: true,
       input_field_placeholder: '024 123 4567',
@@ -396,14 +396,14 @@ async function showSummary(chatId, session) {
   if (!lines.length) return showTicketMenu(chatId, session);
   const b = session.buyer || {};
   const text = [
-    '🧾 <b>Check your order</b>',
+    '<b>Check your order</b>',
     '',
     ...lines,
     '',
-    `👤 ${escapeHtml(b.fullName)}`,
-    `📱 ${escapeHtml(b.phone)}`,
-    `📧 ${escapeHtml(b.email)}`,
-    `🏷 ${b.membership === 'member' ? 'Member' : 'Non-member'}`,
+    `Name: ${escapeHtml(b.fullName)}`,
+    `Phone: ${escapeHtml(b.phone)}`,
+    `Email: ${escapeHtml(b.email)}`,
+    `Membership: ${b.membership === 'member' ? 'Member' : 'Non-member'}`,
     '',
     `Total: <b>${money(event.currency, total)}</b> (incl. ${config.serviceFeeBps / 100}% service fee)`,
   ].join('\n');
@@ -411,10 +411,10 @@ async function showSummary(chatId, session) {
   return sendMessage(chatId, text, {
     reply_markup: {
       inline_keyboard: [
-        [{ text: `💳 Pay ${money(event.currency, total)}`, callback_data: 'pay' }],
+        [{ text: `Pay ${money(event.currency, total)}`, callback_data: 'pay' }],
         [
-          { text: '✏️ Change details', callback_data: 'details' },
-          { text: '🗑 Start over', callback_data: 'reset' },
+          { text: 'Change details', callback_data: 'details' },
+          { text: 'Start over', callback_data: 'reset' },
         ],
       ],
     },
@@ -438,7 +438,7 @@ async function startPayment(chatId, session) {
   } catch (err) {
     if (err.status === 409 || err.status === 400) {
       await saveSession(chatId, { state: 'idle', cart: {} });
-      await sendMessage(chatId, `⚠️ ${escapeHtml(err.message)}\nPlease choose again.`);
+      await sendMessage(chatId, `${escapeHtml(err.message)}\nPlease choose again.`);
       return showTicketMenu(chatId, await loadSession(chatId));
     }
     throw err;
@@ -454,7 +454,7 @@ async function startPayment(chatId, session) {
   return sendMessage(
     chatId,
     [
-      `💳 Tap below to pay <b>${money(order.currency, order.total)}</b> securely with Paystack (Mobile Money or card).`,
+      `Tap below to pay <b>${money(order.currency, order.total)}</b> securely with Paystack (Mobile Money or card).`,
       '',
       'Your passes will appear here as soon as the payment is confirmed. Your tickets are held for ' +
         `${config.reservationMinutes} minutes.`,
@@ -463,7 +463,7 @@ async function startPayment(chatId, session) {
       reply_markup: {
         inline_keyboard: [
           [{ text: `Pay ${money(order.currency, order.total)}`, url: order.authorizationUrl }],
-          [{ text: '🔄 I’ve paid — check status', callback_data: `check:${order.reference}` }],
+          [{ text: 'I’ve paid, check status', callback_data: `check:${order.reference}` }],
         ],
       },
     }
@@ -484,7 +484,7 @@ async function checkPayment(chatId, cb, reference) {
   if (order.status === 'failed') {
     await answerCallbackQuery(cb.id);
     await resetPurchase(chatId);
-    return sendMessage(chatId, '❌ The payment didn’t go through, so no tickets were issued. Tap /start to try again.');
+    return sendMessage(chatId, 'The payment didn’t go through, so no tickets were issued. Tap /start to try again.');
   }
   return answerCallbackQuery(
     cb.id,
@@ -496,10 +496,10 @@ async function checkPayment(chatId, cb, reference) {
 
 function passCaption(pass, event) {
   return [
-    `🎫 <b>${escapeHtml(pass.attendee)}</b>`,
+    `<b>${escapeHtml(pass.attendee)}</b>`,
     `${escapeHtml(pass.tierName)} · <code>${escapeHtml(pass.refCode)}</code>`,
     `${escapeHtml(event.title)}`,
-    `📅 ${escapeHtml(event.date)} · 📍 ${escapeHtml(event.venue)}`,
+    `${escapeHtml(event.date)} · ${escapeHtml(event.venue)}`,
     'Show this QR code at the gate. It can be scanned once.',
   ].join('\n');
 }
@@ -542,7 +542,7 @@ export async function deliverOrderToTelegram(reference) {
     const [event, passes] = await Promise.all([getEvent(), loadPasses(order.passRefs)]);
     await sendMessage(
       chatId,
-      `✅ <b>Payment confirmed!</b> Here ${passes.length === 1 ? 'is your pass' : `are your ${passes.length} passes`}.\n` +
+      `<b>Payment confirmed.</b> Here ${passes.length === 1 ? 'is your pass' : `are your ${passes.length} passes`}.\n` +
         'Keep them here, or save the images. Type /mytickets any time to see them again.'
     );
     await sendPasses(chatId, passes, event);
@@ -579,7 +579,7 @@ async function sendMyTickets(chatId) {
   }
   await saveSession(chatId, { lastTicketsAt: Date.now() });
   const event = await getEvent();
-  await sendMessage(chatId, `🎫 You have ${passes.length} ${passes.length === 1 ? 'pass' : 'passes'}:`);
+  await sendMessage(chatId, `You have ${passes.length} ${passes.length === 1 ? 'pass' : 'passes'}:`);
   return sendPasses(chatId, passes.slice(0, 20), event);
 }
 

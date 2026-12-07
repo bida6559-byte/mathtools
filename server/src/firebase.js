@@ -46,6 +46,7 @@ export const refs = {
   recoveryRequest: (key) => db.collection('recoveryRequests').doc(key),
   // Telegram bot: one doc per chat holding where that buyer is in the purchase flow.
   telegramSession: (chatId) => db.collection('telegramSessions').doc(String(chatId)),
+  telegramSessions: () => db.collection('telegramSessions'),
   analyticsSummary: () => db.doc('analytics/summary'),
   analyticsEvents: () => db.collection('analyticsEvents'),
   analyticsVisitors: () => db.collection('analyticsVisitors'),

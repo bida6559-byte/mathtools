@@ -79,12 +79,26 @@ adminRouter.get('/dashboard', async (_req, res) => {
   // Revenue comes from what each order was actually charged, not from
   // today's tier prices (which admins can change after tickets are sold).
   const revenue = { ticketSales: 0, serviceFees: 0, totalCollected: 0, paidOrders: paidOrdersSnap.size };
+  // Sales split by where the buyer paid: the website or the Telegram bot.
+  const channels = {
+    web: { paidOrders: 0, tickets: 0, collected: 0 },
+    telegram: { paidOrders: 0, tickets: 0, collected: 0 },
+  };
+  const orderChannel = {};
   for (const doc of paidOrdersSnap.docs) {
     const o = doc.data();
     revenue.ticketSales += o.subtotalPesewas || 0;
     revenue.serviceFees += o.feePesewas || 0;
     revenue.totalCollected += o.totalPesewas || 0;
+    const channel = o.source === 'telegram' ? 'telegram' : 'web';
+    orderChannel[o.reference] = channel;
+    channels[channel].paidOrders += 1;
+    channels[channel].tickets += o.ticketCount || 0;
+    channels[channel].collected += o.totalPesewas || 0;
   }
+  // People who have started the bot (one session doc per Telegram chat).
+  const botUsers = (await refs.telegramSessions().count().get()).data().count;
+
   const tierRevenue = {};
   for (const doc of passesSnap.docs) {
     const p = doc.data();
@@ -99,8 +113,15 @@ adminRouter.get('/dashboard', async (_req, res) => {
       totalCollected: toGhs(revenue.totalCollected),
       paidOrders: revenue.paidOrders,
     },
+    channels: {
+      web: { ...channels.web, collected: toGhs(channels.web.collected) },
+      telegram: { ...channels.telegram, collected: toGhs(channels.telegram.collected), botUsers },
+    },
     tiers: tiers.map((t) => ({ ...serializeAdminTier(t), revenue: toGhs(tierRevenue[t.id] || 0) })),
-    passRecords: passesSnap.docs.map((d) => serializePassRecord(d.data())),
+    passRecords: passesSnap.docs.map((d) => ({
+      ...serializePassRecord(d.data()),
+      channel: orderChannel[d.data().orderReference] || 'web',
+    })),
     reconciliationEnabled: settings.reconciliationEnabled === true,
   });
 });

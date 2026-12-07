@@ -13,7 +13,7 @@ export default function TopNavbar({ step, onBack }) {
   const canGoBack = step === 2 || step === 3 || step === 'reconcile';
 
   return (
-    <header className="sticky top-0 z-30 w-full bg-paper/90 backdrop-blur-md border-b border-rule">
+    <header className="w-full border-b border-rule">
       <div className="w-full max-w-lg mx-auto px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           {canGoBack && (

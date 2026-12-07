@@ -459,7 +459,12 @@ async function startPayment(chatId, session) {
       items: session.cart,
       buyer: { fullName: b.fullName, phone: b.phone, email: b.email, membership: b.membership },
       paymentMethod: 'any',
-      origin: { source: 'telegram', telegramChatId: chatId, callbackUrl: botLink || undefined },
+      origin: {
+        source: 'telegram',
+        telegramChatId: chatId,
+        callbackUrl: botLink || undefined,
+        cancelUrl: botLink || undefined, // Cancel on Paystack returns to the bot
+      },
     });
   } catch (err) {
     if (err.status === 409 || err.status === 400) {

@@ -48,6 +48,10 @@ export const fetchCatalog = () => apiFetch('/api/event');
 export const createOrder = ({ items, buyer, paymentMethod }) =>
   apiFetch('/api/orders', { method: 'POST', body: { items, buyer, paymentMethod } });
 
+/** Buyer cancelled on Paystack: releases the tickets held for this order (never cancels a paid one). */
+export const cancelOrder = (reference) =>
+  apiFetch(`/api/orders/${encodeURIComponent(reference)}/cancel`, { method: 'POST' });
+
 export const fetchOrder = (reference) =>
   apiFetch(`/api/orders/${encodeURIComponent(reference)}`);
 
@@ -103,7 +107,7 @@ export const adminApi = {
   },
   deleteMedia: (slot) => admin(`/media/${slot}`, { method: 'DELETE' }),
   getMedia: () => admin('/media'),
-  resetSales: (confirm) => admin('/reset-sales', { method: 'POST', body: { confirm } }),
+  reset: (targets, confirm) => admin('/reset', { method: 'POST', body: { targets, confirm } }),
   // Gate staff (scanner portal accounts) and their scan log
   listStaff: () => admin('/staff'),
   createStaff: (staff) => admin('/staff', { method: 'POST', body: staff }),

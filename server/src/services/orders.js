@@ -117,6 +117,9 @@ export async function createOrder({ items, buyer, paymentMethod, origin = {} }) 
       callbackUrl: origin.callbackUrl || `${config.publicFrontendUrl}/`,
       channels: CHANNELS[paymentMethod],
       metadata: {
+        // Where Paystack's Cancel button sends the buyer (the site then releases the held tickets).
+        cancel_action:
+          origin.cancelUrl || `${config.publicFrontendUrl}/?cancelled=${encodeURIComponent(reference)}`,
         tickets: order.ticketCount,
         custom_fields: [
           { display_name: 'Attendee', variable_name: 'attendee', value: order.fullName },
@@ -137,6 +140,17 @@ export async function createOrder({ items, buyer, paymentMethod, origin = {} }) 
     await markFailed(reference, 'paystack_initialize_failed').catch(() => {});
     throw err;
   }
+}
+
+/**
+ * The buyer cancelled on Paystack: release their held tickets now instead of
+ * after the reservation window. Re-checks with Paystack first, so an order
+ * that was actually paid is never cancelled (and gets its passes instead).
+ */
+export async function cancelOrder(reference) {
+  const order = await refreshOrder(reference);
+  if (!order || order.status !== 'pending') return order;
+  return (await markFailed(reference, 'cancelled_by_buyer')) || order;
 }
 
 async function markFailed(reference, reason, extra = {}) {

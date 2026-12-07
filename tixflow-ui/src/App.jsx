@@ -12,7 +12,7 @@ import StepDigitalPass from './components/StepDigitalPass';
 import StepTicketReconcile from './components/StepTicketReconcile';
 import { isRecoveryLink } from './lib/firebase';
 import { trackPageView, trackClick } from './utils/analyticsTracker';
-import { createOrder } from './lib/api';
+import { cancelOrder, createOrder } from './lib/api';
 import { refreshCatalog, useCatalogSync } from './lib/syncEngine';
 import {
   clearPendingOrder,
@@ -39,10 +39,16 @@ function readReturnReference() {
   return params.get('reference') || params.get('trxref') || null;
 }
 
+/** Paystack's Cancel button sends buyers to `/?cancelled=<reference>`. */
+function readCancelledReference() {
+  return new URLSearchParams(window.location.search).get('cancelled');
+}
+
 function clearReturnParams() {
   const url = new URL(window.location.href);
   url.searchParams.delete('reference');
   url.searchParams.delete('trxref');
+  url.searchParams.delete('cancelled');
   window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
 }
 
@@ -63,6 +69,19 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const quantitiesInitialised = useRef(false);
 
+  // The fixed app bar's height (it grows when the offline notice shows or on
+  // notched phones), so the spacer below it always matches.
+  const [appBarHeight, setAppBarHeight] = useState(64);
+  const appBarObserver = useRef(null);
+  const appBarRef = useCallback((el) => {
+    appBarObserver.current?.disconnect();
+    if (!el) return;
+    const update = () => setAppBarHeight(el.offsetHeight);
+    update();
+    appBarObserver.current = new ResizeObserver(update);
+    appBarObserver.current.observe(el);
+  }, []);
+
   const showToast = useCallback((message, type = 'info') => {
     setToast({ message, type, id: Date.now() });
   }, []);
@@ -77,9 +96,20 @@ export default function App() {
     savePasses(passes).then(() => loadSavedPasses().then(setSavedPasses));
   }, []);
 
+  // Back from Paystack (or a restored tab): never leave the Pay button stuck on
+  // "Opening secure checkout…". Browsers restore pages from their back-forward
+  // cache exactly as they were, including that loading state.
+  useEffect(() => {
+    const onPageShow = (event) => {
+      if (event.persisted) setSubmitting(false);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+
   // Resume a checkout from this device if the buyer closed the tab mid-payment.
   useEffect(() => {
-    if (readReturnReference() || isRecoveryLink()) return;
+    if (readReturnReference() || readCancelledReference() || isRecoveryLink()) return;
     loadPendingOrder().then((pending) => {
       if (!pending?.reference) return;
       if (Date.now() - pending.createdAt > RESUME_PENDING_MS) {
@@ -168,6 +198,22 @@ export default function App() {
     },
     [showToast, rememberPasses]
   );
+
+  // The buyer pressed Cancel on Paystack: release their held tickets right away.
+  useEffect(() => {
+    const reference = readCancelledReference();
+    if (!reference) return;
+    clearReturnParams();
+    clearPendingOrder();
+    cancelOrder(reference)
+      .then((order) => {
+        // Approved just before cancelling? Then they paid: show the passes.
+        if (order?.status === 'paid') handlePaid(order);
+        else showToast('Payment cancelled. No money was taken and your tickets were released.', 'info');
+      })
+      .catch(() => showToast('Payment cancelled. You can try again whenever you are ready.', 'info'));
+    refreshCatalog();
+  }, [handlePaid, showToast]);
 
   const handlePaymentFailed = useCallback(
     (order) => {
@@ -374,19 +420,28 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-paper text-ink flex flex-col">
-      <TopNavbar step={step} onBack={handleBack} />
+      {/* App bar: fixed to the top so pages scroll underneath it */}
+      <div
+        ref={appBarRef}
+        className="fixed top-0 inset-x-0 z-30 bg-paper/90 backdrop-blur-md"
+        style={{ paddingTop: 'env(safe-area-inset-top)' }}
+      >
+        <TopNavbar step={step} onBack={handleBack} />
 
-      {!online && (
-        <div
-          role="status"
-          className="w-full bg-ink text-white text-xs font-medium px-4 py-2 flex items-center justify-center gap-2"
-        >
-          <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span>You&apos;re offline. Showing saved info; your saved passes still work.</span>
-        </div>
-      )}
+        {!online && (
+          <div
+            role="status"
+            className="w-full bg-ink text-white text-xs font-medium px-4 py-2 flex items-center justify-center gap-2"
+          >
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>You&apos;re offline. Showing saved info; your saved passes still work.</span>
+          </div>
+        )}
+      </div>
+      {/* Takes the bar's height so content starts just below it */}
+      <div aria-hidden="true" className="shrink-0" style={{ height: appBarHeight }} />
 
-      <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
+      <ToastBanner toast={toast} onDismiss={() => setToast(null)} top={appBarHeight + 12} />
 
       <main className="flex-1 w-full max-w-lg mx-auto px-2.5 sm:px-4 pt-3 sm:pt-5">
         {content}

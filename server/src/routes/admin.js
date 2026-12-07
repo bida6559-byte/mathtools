@@ -15,7 +15,7 @@ import {
   withAvailability,
 } from '../services/catalog.js';
 import { serializeOrderStatus } from '../services/orders.js';
-import { RESET_PHRASE, resetAllSales } from '../services/resetSales.js';
+import { RESET_PHRASE, RESET_TARGETS, resetData } from '../services/resetSales.js';
 import { MAX_MEDIA_BYTES, deleteMedia, getMediaUrls, saveMedia } from '../services/media.js';
 
 export const adminRouter = Router();
@@ -287,15 +287,20 @@ adminRouter.delete('/media/:slot', async (req, res) => {
   res.json({ media: await getMediaUrls() });
 });
 
-// ---- Danger zone: wipe all sales -------------------------------------------------
+// ---- Danger zone: reset chosen data ---------------------------------------------
 
-adminRouter.post('/reset-sales', async (req, res) => {
-  const { confirm } = z.object({ confirm: z.string() }).parse(req.body);
+const resetSchema = z.object({
+  targets: z.array(z.enum(RESET_TARGETS)).min(1, 'Choose at least one thing to reset.'),
+  confirm: z.string(),
+});
+
+adminRouter.post('/reset', async (req, res) => {
+  const { targets, confirm } = resetSchema.parse(req.body);
   if (confirm !== RESET_PHRASE) {
     throw new HttpError(400, `Type ${RESET_PHRASE} exactly to confirm.`);
   }
-  const deleted = await resetAllSales(req.admin.email || req.admin.uid);
-  res.json({ ok: true, deleted });
+  const result = await resetData(targets, req.admin.email || req.admin.uid);
+  res.json({ ok: true, result });
 });
 
 adminRouter.put('/settings', async (req, res) => {

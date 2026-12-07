@@ -14,6 +14,7 @@ import {
   serializePublicTier,
 } from '../services/catalog.js';
 import {
+  cancelOrder,
   createOrder,
   getPassesForOrder,
   refreshOrder,
@@ -105,6 +106,21 @@ publicRouter.get('/orders/:reference', statusLimiter, async (req, res) => {
   const passes = order.status === 'paid' ? await getPassesForOrder(order) : [];
   res.set('Cache-Control', 'no-store');
   res.json(serializeOrderStatus(order, passes));
+});
+
+/** Buyer cancelled on Paystack: release the tickets held for this order. */
+publicRouter.post('/orders/:reference/cancel', statusLimiter, async (req, res) => {
+  const parsed = referenceSchema.safeParse(req.params.reference);
+  if (!parsed.success) throw new HttpError(404, 'Order not found.');
+  const order = await cancelOrder(parsed.data);
+  if (!order) throw new HttpError(404, 'Order not found.');
+  if (order.status === 'paid') {
+    // Paid after all (e.g. approved just before cancelling): deliver as normal.
+    queueOrderEmail(order);
+    queueTelegramDelivery(order);
+  }
+  res.set('Cache-Control', 'no-store');
+  res.json(serializeOrderStatus(order, order.status === 'paid' ? await getPassesForOrder(order) : []));
 });
 
 // ---- Analytics -------------------------------------------------------------

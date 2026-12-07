@@ -47,11 +47,16 @@ export default function AdminAnalytics({ onNotify, onError }) {
   };
 
   const handleReset = async () => {
-    if (!window.confirm('Delete all analytics events? This cannot be undone.')) return;
+    if (
+      !window.confirm(
+        'Clear all analytics? Page visits, clicks, the funnel and recent activity go back to zero. This cannot be undone.'
+      )
+    )
+      return;
     try {
       await adminApi.resetAnalytics();
       setAnalytics(EMPTY);
-      onNotify?.('Analytics cleared');
+      onNotify?.('All analytics cleared');
     } catch (err) {
       onError?.(err);
     }
@@ -102,10 +107,10 @@ export default function AdminAnalytics({ onNotify, onError }) {
           <button
             type="button"
             onClick={handleReset}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-rule text-xs font-medium text-muted hover:text-ink transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset</span>
+            <span>Clear all</span>
           </button>
         </div>
       </div>

@@ -284,7 +284,7 @@ function AdminConsole({ onSignOut }) {
   };
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-paper text-ink flex flex-col">
+    <div className="min-h-screen w-full overflow-x-clip bg-paper text-ink flex flex-col">
       {/* Admin Top Header */}
       <header className="sticky top-0 z-30 w-full bg-forest text-white border-b border-moss">
         <div className="w-full max-w-4xl mx-auto px-3 sm:px-6 py-3 flex items-center justify-between gap-3">

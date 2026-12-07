@@ -47,6 +47,14 @@ const brevoKey = process.env.BREVO_API_KEY?.trim();
 const resendKey = process.env.RESEND_API_KEY?.trim();
 const emailFrom = process.env.EMAIL_FROM?.trim() || '';
 const emailProvider = brevoKey ? 'brevo' : resendKey ? 'resend' : null;
+
+const telegramToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+if (telegramToken && !/^\d+:[A-Za-z0-9_-]{30,}$/.test(telegramToken)) {
+  throw new Error('TELEGRAM_BOT_TOKEN does not look like a bot token from @BotFather');
+}
+if (telegramToken && (process.env.TELEGRAM_WEBHOOK_SECRET?.trim() || '').length < 24) {
+  throw new Error('TELEGRAM_WEBHOOK_SECRET (24+ random characters) is required when TELEGRAM_BOT_TOKEN is set');
+}
 if (emailProvider && !emailFrom) {
   throw new Error('EMAIL_FROM is required when BREVO_API_KEY or RESEND_API_KEY is set');
 }
@@ -80,6 +88,14 @@ export const config = {
   // This API's public address, for QR images shown inside emails. Render sets
   // RENDER_EXTERNAL_URL automatically. Without it, QR codes are only attached.
   publicApiUrl: (process.env.PUBLIC_API_URL || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, ''),
+
+  // Telegram bot (optional): set TELEGRAM_BOT_TOKEN from @BotFather to turn it on.
+  // TELEGRAM_WEBHOOK_SECRET proves webhook calls really come from Telegram.
+  telegram: {
+    botToken: process.env.TELEGRAM_BOT_TOKEN?.trim() || '',
+    webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET?.trim() || '',
+    apiBase: (process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, ''),
+  },
 
   // Gate staff sign in with a username; Firebase Auth needs an email, so the
   // username is mapped to <username>@<this domain>. No mail is ever sent there.

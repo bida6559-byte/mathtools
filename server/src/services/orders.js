@@ -30,7 +30,7 @@ function reservationUpdates(tier, reference, { hold, now }) {
  * Creates a pending order priced entirely from Firestore, then opens a
  * Paystack transaction for it. The client only says *which* tiers and *how many*.
  */
-export async function createOrder({ items, buyer, paymentMethod }) {
+export async function createOrder({ items, buyer, paymentMethod, origin = {} }) {
   const requested = Object.entries(items)
     .filter(([, qty]) => qty > 0)
     .map(([tierId, quantity]) => ({ tierId, quantity }));
@@ -96,6 +96,9 @@ export async function createOrder({ items, buyer, paymentMethod }) {
       totalPesewas: total,
       currency: eventSnap.data().currency,
       passRefs: [],
+      // Where the order came from: 'web' or 'telegram' (then passes are also sent to that chat).
+      source: origin.source || 'web',
+      ...(origin.telegramChatId ? { telegramChatId: String(origin.telegramChatId) } : {}),
       createdAt: FieldValue.serverTimestamp(),
     };
     tx.create(refs.order(reference), data);
@@ -108,7 +111,8 @@ export async function createOrder({ items, buyer, paymentMethod }) {
       amount: order.totalPesewas,
       currency: order.currency,
       reference,
-      callbackUrl: `${config.publicFrontendUrl}/`,
+      // Telegram buyers go back to the bot after paying; web buyers to the ticket page.
+      callbackUrl: origin.callbackUrl || `${config.publicFrontendUrl}/`,
       channels: CHANNELS[paymentMethod],
       metadata: {
         tickets: order.ticketCount,

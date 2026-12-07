@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { config } from './config.js';
 import { ensureSeedData } from './seed.js';
+import { initTelegramBot } from './services/telegramBot.js';
 
 async function main() {
   await ensureSeedData();
@@ -9,6 +10,7 @@ async function main() {
   const server = app.listen(config.port, () => {
     console.log(`GPM API listening on :${config.port} (${config.isProd ? 'production' : 'development'})`);
     console.log(`Allowed frontend origins: ${config.frontendUrls.join(', ')}`);
+    initTelegramBot(); // registers the webhook when TELEGRAM_BOT_TOKEN is set
   });
 
   const shutdown = (signal) => {

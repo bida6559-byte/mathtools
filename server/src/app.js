@@ -11,6 +11,7 @@ import { scanRouter } from './routes/scan.js';
 import { mediaRouter } from './routes/media.js';
 import { qrRouter } from './routes/qr.js';
 import { webhookRouter } from './routes/webhook.js';
+import { telegramRouter } from './routes/telegram.js';
 
 export function createApp() {
   const app = express();
@@ -27,6 +28,7 @@ export function createApp() {
 
   // Server-to-server: no CORS, raw body for signature verification.
   app.use('/api/paystack/webhook', webhookRouter);
+  app.use('/api/telegram/webhook', telegramRouter);
 
   app.use(
     '/api',

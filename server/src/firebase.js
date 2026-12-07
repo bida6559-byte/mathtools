@@ -44,6 +44,8 @@ export const refs = {
   mediaInfo: () => db.doc('config/media'),
   // One doc per recovery email address (keyed by a hash): limits how often we mail it.
   recoveryRequest: (key) => db.collection('recoveryRequests').doc(key),
+  // Telegram bot: one doc per chat holding where that buyer is in the purchase flow.
+  telegramSession: (chatId) => db.collection('telegramSessions').doc(String(chatId)),
   analyticsSummary: () => db.doc('analytics/summary'),
   analyticsEvents: () => db.collection('analyticsEvents'),
   analyticsVisitors: () => db.collection('analyticsVisitors'),

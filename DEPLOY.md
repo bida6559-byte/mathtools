@@ -133,6 +133,22 @@ Set the variables on **gpm-api** (Render → Environment) and redeploy. On boot,
 - QR codes are attached as PNGs and also shown in the email body, served from `/api/qr/…` on the API. Render provides the API's URL automatically (`RENDER_EXTERNAL_URL`); elsewhere set `PUBLIC_API_URL`.
 - Buyers who paid **before** this was deployed get their email the next time their ticket page checks the order, or they can use **Recover Pass**.
 
+## 6c. Telegram bot
+
+Buyers can also buy tickets inside Telegram. It uses the same prices, the same Paystack checkout, and the same passes and gate scanner.
+
+1. In Telegram, message **@BotFather** → `/newbot` → pick a name (e.g. *GPM Dinner Tickets*) and a username ending in `bot` (e.g. `gpm_dinner_bot`). Copy the **token** it gives you.
+2. Optional, still in @BotFather: `/setuserpic` (upload the logo), `/setdescription` and `/setabouttext` (one line about the dinner).
+3. On **gpm-api → Environment**, set `TELEGRAM_BOT_TOKEN` (the token) and `TELEGRAM_WEBHOOK_SECRET` (24+ random characters, e.g. from `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`). Save; Render redeploys.
+4. The logs should show `[telegram] bot @your_bot ready (webhook registered)`. Open `https://t.me/your_bot` and send `/start`.
+
+How it works:
+- `/start` → pick ticket types and quantities → name → phone (one-tap **Share my number**) → email → member? → summary → **Pay** opens Paystack. After paying, Paystack sends the buyer back to the bot.
+- When Paystack confirms the payment, the bot sends each pass as a QR image (the same signed code the gate scanner checks), and the email copy goes out as usual.
+- `/mytickets` resends the passes bought from that chat. `/cancel` and `/help` do what they say.
+- The server prices every order and only issues passes after Paystack confirms, exactly like the website. Webhook calls without the secret are rejected.
+- Orders from the bot are marked `source: telegram` in Firestore.
+
 ## 7. Test end to end (test mode)
 
 1. Buy tickets on the site and pay with Paystack's test details (<https://paystack.com/docs/payments/test-payments/>; the usual test card is `4084 0840 8408 4081`, CVV `408`, PIN `0000`, OTP `123456`).

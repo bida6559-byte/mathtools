@@ -36,6 +36,10 @@ services:
         sync: false            # verified sender address, e.g. tickets@yourchurch.org
       - key: EMAIL_FROM_NAME
         value: GPM Dinner Tickets
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false            # optional: from @BotFather; turns on the Telegram bot
+      - key: TELEGRAM_WEBHOOK_SECRET
+        generateValue: true    # proves webhook calls come from Telegram
 
   # ---- Ticket site + admin console (static Vite build) ----------------------
   - type: web

@@ -64,9 +64,10 @@ const recoverEmailSchema = z.object({
 /**
  * POST /api/recover/email  { email }
  *
- * Emails every pass bought with that address to that address. The answer is
- * the same whether or not tickets exist, so nobody can use this to find out
- * who bought tickets; only the inbox owner sees the passes.
+ * Checks the address against paid orders, then emails every pass bought with
+ * it to that same address (only the inbox owner sees the passes). Unknown
+ * addresses get a "no tickets for this email" reply; the rate limit stops
+ * anyone from mass-checking which addresses bought tickets.
  */
 recoverRouter.post('/email', emailLimiter, async (req, res) => {
   const { email } = recoverEmailSchema.parse(req.body);
@@ -79,6 +80,14 @@ recoverRouter.post('/email', emailLimiter, async (req, res) => {
     const outcome = await sendRecoveryEmail(email);
     if (outcome === 'email_not_configured') {
       throw new HttpError(503, 'Email recovery is not available right now. Please contact the organisers.');
+    }
+    // The address is checked against paid orders before anything is sent, and the
+    // buyer is told when there's no match (the rate limit above stops mass-checking).
+    if (outcome === 'no_passes') {
+      throw new HttpError(404, 'No tickets were bought with this email. Check the address you used at checkout.');
+    }
+    if (outcome === 'rate_limited') {
+      throw new HttpError(429, 'We just emailed your passes to this address. Check your inbox and spam, or try again in a few minutes.');
     }
     console.log(`[recover] email request → ${outcome}`);
   } catch (err) {

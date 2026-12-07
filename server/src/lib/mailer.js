@@ -9,13 +9,17 @@ import { config } from '../config.js';
  * attachments: [{ filename, content: Buffer }]
  * Returns false (and sends nothing) when email is not configured.
  */
+// Overridable for tests only (point at a local stand-in); production uses the real APIs.
+const BREVO_URL = process.env.BREVO_API_URL || 'https://api.brevo.com/v3/smtp/email';
+const RESEND_URL = process.env.RESEND_API_URL || 'https://api.resend.com/emails';
+
 export async function sendEmail({ to, subject, html, text, attachments = [] }) {
   const { provider, apiKey, fromAddress, fromName } = config.email;
   if (!provider) return false;
 
   let res;
   if (provider === 'brevo') {
-    res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    res = await fetch(BREVO_URL, {
       method: 'POST',
       headers: { 'api-key': apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
@@ -31,7 +35,7 @@ export async function sendEmail({ to, subject, html, text, attachments = [] }) {
       signal: AbortSignal.timeout(15_000),
     });
   } else {
-    res = await fetch('https://api.resend.com/emails', {
+    res = await fetch(RESEND_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({

@@ -132,18 +132,23 @@ export default function StepExpressCheckout({
               htmlFor="buyer-phone"
               className="block text-xs font-medium text-muted mb-1"
             >
-              WhatsApp / SMS Number (+233)
+              Phone number on your Telegram account (+233)
             </label>
             <input
               id="buyer-phone"
               type="tel"
               required
               autoComplete="tel"
+              aria-describedby="buyer-phone-help"
               value={buyer.phone}
               onChange={(e) => onBuyerChange({ ...buyer, phone: e.target.value })}
               placeholder="024 892 4410"
               className="w-full h-12 px-4 rounded-[6px] bg-white border border-input-edge text-ink text-base focus:outline-none focus:border-active-green focus:ring-2 focus:ring-neon/40"
             />
+            <p id="buyer-phone-help" className="mt-1 text-[11px] text-muted leading-snug">
+              Use the number your Telegram is registered with. If you ever lose your pass, our Telegram bot
+              can confirm this number and send it back to you instantly, no email needed.
+            </p>
           </div>
 
           <div>

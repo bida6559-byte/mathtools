@@ -50,6 +50,9 @@ export async function createOrder({ items, buyer, paymentMethod, origin = {} }) 
     const [eventSnap, settingsSnap, ...tierSnaps] = await tx.getAll(refs.event(), refs.settings(), ...tierRefs);
     // The fee an admin set now (read in the same transaction as the prices).
     const feeBps = settingsSnap.data()?.serviceFeeBps ?? config.serviceFeeBps;
+    if (settingsSnap.data()?.salesOpen === false) {
+      throw new HttpError(403, 'Ticket sales are closed.');
+    }
     if (tierSnaps.some((s) => !s.exists)) {
       throw new HttpError(400, 'One or more ticket types are no longer available.');
     }

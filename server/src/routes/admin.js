@@ -16,6 +16,9 @@ import {
 } from '../services/catalog.js';
 import { serializeOrderStatus } from '../services/orders.js';
 import { RESET_PHRASE, RESET_TARGETS, resetData } from '../services/resetSales.js';
+import { createInvite, listContacts, notifyContacts, removeContact } from '../services/adminNotify.js';
+import { getBotLink } from '../services/telegramBot.js';
+import { sendDailySummary } from '../services/dailySummary.js';
 import { MAX_MEDIA_BYTES, deleteMedia, getMediaUrls, saveMedia } from '../services/media.js';
 
 export const adminRouter = Router();
@@ -125,6 +128,9 @@ adminRouter.get('/dashboard', async (_req, res) => {
     })),
     reconciliationEnabled: settings.reconciliationEnabled === true,
     serviceFeeBps: settings.serviceFeeBps,
+    salesOpen: settings.salesOpen !== false,
+    scanNotices: settings.scanNotices,
+    dailySummary: settings.dailySummary !== false,
   });
 });
 
@@ -257,6 +263,12 @@ const settingsSchema = z
     reconciliationEnabled: z.boolean().optional(),
     // Checkout service fee in basis points: 0 (no fee) to 2000 (20%). 500 = 5%.
     serviceFeeBps: z.number().int().min(0, 'The fee cannot be negative.').max(2000, 'The fee can be at most 20%.').optional(),
+    // false closes ticket sales on the website and in the bot (orders already in checkout can still be paid).
+    salesOpen: z.boolean().optional(),
+    // Gate scans sent to notice contacts: 'off', 'problems' (repeat/rejected only) or 'all'.
+    scanNotices: z.enum(['off', 'problems', 'all']).optional(),
+    // Daily 10 PM summary to notice contacts.
+    dailySummary: z.boolean().optional(),
     // 0 = never sleep; otherwise 15 seconds to 1 hour.
     scannerSleepSeconds: z
       .number()
@@ -287,6 +299,50 @@ adminRouter.delete('/media/:slot', async (req, res) => {
   res.json({ media: await getMediaUrls() });
 });
 
+// ---- Order notices on Telegram --------------------------------------------------
+// Contacts join through a one-time invite link and then get a message for every
+// paid order. See services/adminNotify.js.
+
+adminRouter.get('/notify', async (_req, res) => {
+  const [contacts, settings] = await Promise.all([listContacts(), getSettings()]);
+  res.json({
+    botReady: Boolean(getBotLink()),
+    scanNotices: settings.scanNotices,
+    dailySummary: settings.dailySummary !== false,
+    contacts: contacts.map((c) => ({
+      chatId: c.chatId,
+      name: c.name,
+      username: c.username,
+      addedBy: c.addedBy,
+      addedAt: formatDateTime(c.addedAt),
+    })),
+  });
+});
+
+adminRouter.post('/notify/invite', async (req, res) => {
+  const link = getBotLink();
+  if (!link) throw new HttpError(409, 'Set up the Telegram bot first (TELEGRAM_BOT_TOKEN on the server).');
+  const { code, expiresAt } = await createInvite(req.admin.email || req.admin.uid);
+  res.status(201).json({ link: `${link}?start=notify_${code}`, expiresAt: formatDateTime(expiresAt) });
+});
+
+adminRouter.delete('/notify/:chatId', async (req, res) => {
+  if (!(await removeContact(req.params.chatId))) throw new HttpError(404, 'Contact not found.');
+  res.status(204).end();
+});
+
+adminRouter.post('/notify/summary', async (_req, res) => {
+  const sent = await sendDailySummary({ force: true });
+  res.json({ sent });
+});
+
+adminRouter.post('/notify/test', async (req, res) => {
+  const sent = await notifyContacts(
+    `Test notice from the GPM Dinner admin console (sent by ${req.admin.email || 'an admin'}). Order notices are working.`
+  );
+  res.json({ sent });
+});
+
 // ---- Danger zone: reset chosen data ---------------------------------------------
 
 const resetSchema = z.object({
@@ -311,6 +367,9 @@ adminRouter.put('/settings', async (req, res) => {
     reconciliationEnabled: settings.reconciliationEnabled === true,
     scannerSleepSeconds: settings.scannerSleepSeconds,
     serviceFeeBps: settings.serviceFeeBps,
+    salesOpen: settings.salesOpen !== false,
+    scanNotices: settings.scanNotices,
+    dailySummary: settings.dailySummary !== false,
   });
 });
 

@@ -276,7 +276,8 @@ export default function App() {
     } catch (err) {
       setSubmitting(false);
       showToast(err.message, 'error');
-      if (err.status === 409) {
+      // 409: tickets ran out. 403: an admin closed ticket sales.
+      if (err.status === 409 || err.status === 403) {
         await refreshCatalog();
         setStep(1);
       }
@@ -355,6 +356,7 @@ export default function App() {
             subtotal={subtotal}
             totalTickets={totalTickets}
             onProceed={handleProceedToCheckout}
+            salesOpen={catalog.salesOpen !== false}
             reconciliationEnabled={catalog.reconciliationEnabled}
             onRecoverPass={() => {
               trackClick('Ticket Reconciliation Link');

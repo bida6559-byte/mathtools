@@ -31,9 +31,24 @@
 @layer base {
   html,
   body {
+    /* "clip" stops sideways scrolling without breaking sticky headers ("hidden" is the old-browser fallback). */
     overflow-x: hidden;
+    overflow-x: clip;
     width: 100%;
+    /* No double-tap zoom (pinch is blocked in src/lib/lockZoom.js). */
     touch-action: manipulation;
+    /* Don't let phones enlarge text on rotate. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /* iPhones zoom into any form field with text under 16px; keep fields at 16px on touch screens. */
+  @media (pointer: coarse) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 
   body {

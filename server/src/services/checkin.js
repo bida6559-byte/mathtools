@@ -2,6 +2,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { db, refs } from '../firebase.js';
 import { isValidQrSignature, normalizePassRef } from '../lib/codes.js';
 import { formatTime } from '../lib/format.js';
+import { queueScanNotice } from './adminNotify.js';
 
 const INVALID_MESSAGE = 'Pass not found. Please check the reference code.';
 const FEED_SIZE = 50;
@@ -134,5 +135,6 @@ export async function checkInPass(code, staff, meta = {}) {
       : null,
   ]);
 
+  queueScanNotice(result, staff); // live gate notices for organisers, if switched on
   return result;
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Mail, MailCheck, ArrowRight, RotateCcw } from 'lucide-react';
+import { Mail, MailCheck, ArrowRight, RotateCcw, Send } from 'lucide-react';
 import { recoverPassesByEmail } from '../lib/api';
+import { useCatalogSync } from '../lib/syncEngine';
 
 const EMAIL_KEY = 'gpm_recover_email';
 // Older recovery emails used a Firebase sign-in link; strip its parameters if one is opened.
@@ -26,6 +27,8 @@ export default function StepTicketReconcile({ onNotify, onBack }) {
   const [stage, setStage] = useState('email'); // 'email' → 'sent'
   const [email, setEmail] = useState(() => localStorage.getItem(EMAIL_KEY) || '');
   const [busy, setBusy] = useState(false);
+  const { catalog } = useCatalogSync();
+  const telegramBotUrl = catalog?.telegramBotUrl;
 
   const sendPasses = async () => {
     const address = email.trim();
@@ -58,7 +61,7 @@ export default function StepTicketReconcile({ onNotify, onBack }) {
     ],
     sent: [
       'Check Your Inbox',
-      `If ${email.trim()} was used to buy tickets, your passes are on their way. Check your spam folder if nothing arrives within a few minutes.`,
+      `We found your tickets and emailed your passes to ${email.trim()}. Check your spam folder if nothing arrives within a few minutes.`,
     ],
   };
   const [title, description] = headings[stage];
@@ -128,6 +131,25 @@ export default function StepTicketReconcile({ onNotify, onBack }) {
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+        )}
+
+        {telegramBotUrl && (
+          <a
+            href={`${telegramBotUrl}?start=recover`}
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-3 rounded-inner-panel border border-rule bg-paper hover:bg-mint px-4 py-3 transition-colors"
+          >
+            <span className="w-9 h-9 rounded-full bg-[#229ED9] text-white flex items-center justify-center shrink-0">
+              <Send className="w-4 h-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-ink">Recover on Telegram instead</span>
+              <span className="block text-xs text-muted">
+                No email needed. Share the phone number you used at checkout and the bot sends your passes.
+              </span>
+            </span>
+          </a>
         )}
 
         <div className="pt-2 border-t border-rule text-center">

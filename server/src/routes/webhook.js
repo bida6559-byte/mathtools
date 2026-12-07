@@ -3,6 +3,7 @@ import { isValidWebhookSignature, verifyTransaction } from '../lib/paystack.js';
 import { settleOrder } from '../services/orders.js';
 import { queueOrderEmail } from '../services/passEmail.js';
 import { queueTelegramDelivery } from '../services/telegramBot.js';
+import { queueOrderNotice } from '../services/adminNotify.js';
 
 export const webhookRouter = Router();
 
@@ -32,6 +33,7 @@ webhookRouter.post('/', express.raw({ type: '*/*', limit: '1mb' }), async (req, 
         console.log(`[webhook] ${payload.event} ${tx.reference} → order ${order.status}`);
         queueOrderEmail(order);
         queueTelegramDelivery(order);
+        queueOrderNotice(order);
       } else {
         console.warn(`[webhook] ${payload.event} for unknown reference ${tx.reference}`);
       }

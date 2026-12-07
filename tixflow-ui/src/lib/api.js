@@ -108,6 +108,12 @@ export const adminApi = {
   deleteMedia: (slot) => admin(`/media/${slot}`, { method: 'DELETE' }),
   getMedia: () => admin('/media'),
   reset: (targets, confirm) => admin('/reset', { method: 'POST', body: { targets, confirm } }),
+  // Telegram order notices for organisers
+  notifyContacts: () => admin('/notify'),
+  createNotifyInvite: () => admin('/notify/invite', { method: 'POST' }),
+  removeNotifyContact: (chatId) => admin(`/notify/${encodeURIComponent(chatId)}`, { method: 'DELETE' }),
+  testNotify: () => admin('/notify/test', { method: 'POST' }),
+  sendSummaryNow: () => admin('/notify/summary', { method: 'POST' }),
   // Gate staff (scanner portal accounts) and their scan log
   listStaff: () => admin('/staff'),
   createStaff: (staff) => admin('/staff', { method: 'POST', body: staff }),

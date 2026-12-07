@@ -21,7 +21,8 @@ import {
   serializeOrderStatus,
 } from '../services/orders.js';
 import { queueOrderEmail } from '../services/passEmail.js';
-import { queueTelegramDelivery } from '../services/telegramBot.js';
+import { getBotLink, queueTelegramDelivery } from '../services/telegramBot.js';
+import { queueOrderNotice } from '../services/adminNotify.js';
 
 export const publicRouter = Router();
 
@@ -63,6 +64,9 @@ publicRouter.get('/event', async (_req, res) => {
     event: serializeEvent(event),
     tiers: tiers.map(serializePublicTier),
     serviceFeeRate: settings.serviceFeeBps / 10_000,
+    salesOpen: settings.salesOpen !== false,
+    // t.me link to the bot (null when the bot is off), for "recover on Telegram".
+    telegramBotUrl: getBotLink(),
     maxTicketsPerOrder: config.maxTicketsPerOrder,
     reconciliationEnabled: settings.reconciliationEnabled === true,
     media, // admin-uploaded images (null = use the built-in default)
@@ -102,6 +106,7 @@ publicRouter.get('/orders/:reference', statusLimiter, async (req, res) => {
   if (!order) throw new HttpError(404, 'Order not found.');
   queueOrderEmail(order); // no-op once the passes have been emailed
   queueTelegramDelivery(order); // no-op unless the order came from the Telegram bot
+  queueOrderNotice(order); // tells admin notice contacts about a newly paid order, once
 
   const passes = order.status === 'paid' ? await getPassesForOrder(order) : [];
   res.set('Cache-Control', 'no-store');
@@ -118,6 +123,7 @@ publicRouter.post('/orders/:reference/cancel', statusLimiter, async (req, res) =
     // Paid after all (e.g. approved just before cancelling): deliver as normal.
     queueOrderEmail(order);
     queueTelegramDelivery(order);
+    queueOrderNotice(order);
   }
   res.set('Cache-Control', 'no-store');
   res.json(serializeOrderStatus(order, order.status === 'paid' ? await getPassesForOrder(order) : []));

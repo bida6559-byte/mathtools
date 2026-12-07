@@ -9,6 +9,7 @@ export default function StepTicketSelect({
   subtotal,
   totalTickets,
   onProceed,
+  salesOpen = true,
   reconciliationEnabled,
   onRecoverPass,
 }) {
@@ -93,6 +94,18 @@ export default function StepTicketSelect({
           </span>
         </div>
 
+        {!salesOpen && (
+          <div
+            role="status"
+            className="rounded-inner-panel bg-forest text-white px-4 py-3 text-sm"
+          >
+            <p className="font-semibold">Ticket sales are closed</p>
+            <p className="text-xs text-mint/90 mt-0.5">
+              Already bought? Your passes still work. Use Recover Pass below if you can&apos;t find them.
+            </p>
+          </div>
+        )}
+
         <div className="space-y-3">
           {tiers.map((tier) => {
             const qty = quantities[tier.id] || 0;
@@ -139,7 +152,7 @@ export default function StepTicketSelect({
                   <div className="flex items-center gap-2 shrink-0 pt-1">
                     <button
                       type="button"
-                      disabled={tier.soldOut || qty === 0}
+                      disabled={tier.soldOut || !salesOpen || qty === 0}
                       onClick={() => onUpdateQuantity(tier.id, -1)}
                       aria-label={`Decrease ${tier.name} quantity`}
                       className="w-11 h-11 rounded-full border border-rule bg-paper flex items-center justify-center text-ink hover:bg-mint disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
@@ -154,7 +167,7 @@ export default function StepTicketSelect({
                     </span>
                     <button
                       type="button"
-                      disabled={tier.soldOut}
+                      disabled={tier.soldOut || !salesOpen}
                       onClick={() => onUpdateQuantity(tier.id, 1)}
                       aria-label={`Increase ${tier.name} quantity`}
                       className="w-11 h-11 rounded-full bg-forest text-white flex items-center justify-center hover:bg-moss disabled:bg-rule disabled:text-muted disabled:cursor-not-allowed transition-colors"
@@ -198,22 +211,25 @@ export default function StepTicketSelect({
         <div className="w-full max-w-lg mx-auto px-3 sm:px-4 py-3 flex items-center justify-between gap-3">
           <div>
             <p className="text-xs font-medium text-muted">
-              {totalTickets === 0
-                ? 'No tickets selected'
-                : `${totalTickets} ${totalTickets === 1 ? 'ticket' : 'tickets'} selected`}
+              {!salesOpen
+                ? 'Ticket sales are closed'
+                : totalTickets === 0
+                  ? 'No tickets selected'
+                  : `${totalTickets} ${totalTickets === 1 ? 'ticket' : 'tickets'} selected`}
             </p>
             <p className="text-lg font-bold text-ink tabular-nums">
-              {event.currency} {subtotal.toFixed(2)}
+              {event.currency} {(salesOpen ? subtotal : 0).toFixed(2)}
             </p>
           </div>
 
           <button
             type="button"
             onClick={onProceed}
-            className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-action bg-neon hover:bg-neon-hover text-ink font-medium text-base tracking-[-0.001em] transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-neon/60 shrink-0"
+            disabled={!salesOpen}
+            className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-action bg-neon hover:bg-neon-hover disabled:bg-rule disabled:text-muted disabled:cursor-not-allowed text-ink font-medium text-base tracking-[-0.001em] transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-neon/60 shrink-0"
           >
-            <span>Get Tickets</span>
-            <ArrowRight className="w-4 h-4" />
+            <span>{salesOpen ? 'Get Tickets' : 'Sales closed'}</span>
+            {salesOpen && <ArrowRight className="w-4 h-4" />}
           </button>
         </div>
       </div>

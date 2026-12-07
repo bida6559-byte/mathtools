@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { config } from './config.js';
 import { ensureSeedData } from './seed.js';
 import { initTelegramBot } from './services/telegramBot.js';
+import { startDailySummaryScheduler } from './services/dailySummary.js';
 
 async function main() {
   await ensureSeedData();
@@ -11,6 +12,7 @@ async function main() {
     console.log(`GPM API listening on :${config.port} (${config.isProd ? 'production' : 'development'})`);
     console.log(`Allowed frontend origins: ${config.frontendUrls.join(', ')}`);
     initTelegramBot(); // registers the webhook when TELEGRAM_BOT_TOKEN is set
+    startDailySummaryScheduler(); // 10 PM summary to Telegram notice contacts
   });
 
   const shutdown = (signal) => {

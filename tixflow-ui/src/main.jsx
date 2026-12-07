@@ -4,6 +4,9 @@ import { registerSW } from 'virtual:pwa-register'
 import './index.css'
 import App from './App.jsx'
 import { startSync } from './lib/syncEngine'
+import { lockZoom } from './lib/lockZoom'
+
+lockZoom()
 
 // Load cached event data from IndexedDB and start background sync
 // before the first render, so the splash is as short as possible.

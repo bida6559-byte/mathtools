@@ -48,6 +48,9 @@ export async function getSettings() {
     reconciliationEnabled: true,
     scannerSleepSeconds: 60,
     serviceFeeBps: config.serviceFeeBps,
+    salesOpen: true, // admin can close ticket sales
+    scanNotices: 'off', // Telegram notices for gate scans: off | problems | all
+    dailySummary: true, // Telegram summary to notice contacts at 22:00 Ghana time
     ...(snap.data() || {}),
   };
 }

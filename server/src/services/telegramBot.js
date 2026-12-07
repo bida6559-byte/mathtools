@@ -17,6 +17,7 @@ import {
 import { getEvent, getSettings, getTiers, serializePublicTier } from './catalog.js';
 import { createOrder, refreshOrder } from './orders.js';
 import { passQrPng } from './passEmail.js';
+import { redeemInvite, removeContact } from './adminNotify.js';
 
 /**
  * Telegram bot: the same ticket purchase flow as the website.
@@ -35,6 +36,9 @@ const DELIVERY_STALE_MS = 5 * 60 * 1000;
 const MYTICKETS_COOLDOWN_MS = 30 * 1000;
 
 let botLink = null; // https://t.me/<username>, learned at startup
+
+/** The bot's t.me link, or null until it has started (or when the bot is off). */
+export const getBotLink = () => botLink;
 
 const nameSchema = z.string().trim().min(2).max(100);
 const phoneSchema = z.string().trim().regex(/^\+?[\d\s-]{9,18}$/);
@@ -127,6 +131,25 @@ async function handleMessage(message) {
   const text = (message.text || '').trim();
   const command = text.startsWith('/') ? text.split(/[\s@]/)[0].toLowerCase() : null;
 
+  // Organiser invite link from the dashboard: t.me/<bot>?start=notify_<code>
+  const startArg = command === '/start' ? text.split(/\s+/)[1] || '' : '';
+  // "Recover on Telegram" button on the website: t.me/<bot>?start=recover
+  if (startArg === 'recover') return startRecovery(chatId);
+  if (startArg.startsWith('notify_')) {
+    const outcome = await redeemInvite(startArg.slice('notify_'.length), message.chat, message.from);
+    return sendMessage(
+      chatId,
+      outcome === 'added'
+        ? 'You will now get a message here for every paid order. Send /stopnotices to stop.'
+        : outcome === 'already'
+          ? 'You already get order notices here. Send /stopnotices to stop.'
+          : 'This invite link has expired or was already used. Ask an admin for a new one.'
+    );
+  }
+  if (command === '/stopnotices') {
+    const removed = await removeContact(chatId);
+    return sendMessage(chatId, removed ? 'Order notices stopped for this chat.' : 'This chat was not getting order notices.');
+  }
   if (command === '/start' || command === '/buy') {
     await resetPurchase(chatId);
     return showTicketMenu(chatId, await loadSession(chatId));
@@ -312,7 +335,8 @@ async function handleCallback(cb) {
 // ---- Screens ---------------------------------------------------------------------
 
 async function showTicketMenu(chatId, session, editMessageId) {
-  const [event, tiers] = await Promise.all([getEvent(), getTiers()]);
+  const [event, tiers, settings] = await Promise.all([getEvent(), getTiers(), getSettings()]);
+  const salesOpen = settings.salesOpen !== false;
   const publicTiers = tiers.map(serializePublicTier);
   const onSale = publicTiers.filter((t) => !t.soldOut);
   const soldOut = publicTiers.filter((t) => t.soldOut);
@@ -324,16 +348,21 @@ async function showTicketMenu(chatId, session, editMessageId) {
     `Date: ${escapeHtml(event.date)}${event.gatesOpen ? ` · ${escapeHtml(event.gatesOpen)}` : ''}`,
     `Venue: ${escapeHtml(event.venue)}`,
     '',
-    onSale.length ? 'Choose a ticket type:' : 'All tickets are sold out. Thank you!',
+    !salesOpen
+      ? '<b>Ticket sales are closed.</b>'
+      : onSale.length
+        ? 'Choose a ticket type:'
+        : 'All tickets are sold out. Thank you!',
     soldOut.length ? `<i>Sold out: ${soldOut.map((t) => escapeHtml(t.name)).join(', ')}</i>` : null,
     '',
     'Already bought? Tap /mytickets for passes bought here, or /recover for passes bought on the website.',
   ].filter((l) => l !== null);
 
-  const keyboard = onSale.map((t) => [
+  // Closed sales: no ticket buttons, only recovery.
+  const keyboard = (salesOpen ? onSale : []).map((t) => [
     { text: `${t.name} · ${money(event.currency, t.price)}`, callback_data: `tier:${t.id}` },
   ]);
-  const inCart = cartCount(session.cart);
+  const inCart = salesOpen ? cartCount(session.cart) : 0;
   if (inCart) keyboard.push([{ text: `Continue with ${inCart} ticket${inCart === 1 ? '' : 's'}`, callback_data: 'checkout' }]);
   keyboard.push([{ text: 'Recover passes bought online', callback_data: 'recover' }]);
 
@@ -467,7 +496,7 @@ async function startPayment(chatId, session) {
       },
     });
   } catch (err) {
-    if (err.status === 409 || err.status === 400) {
+    if (err.status === 409 || err.status === 400 || err.status === 403) {
       await saveSession(chatId, { state: 'idle', cart: {} });
       await sendMessage(chatId, `${escapeHtml(err.message)}\nPlease choose again.`);
       return showTicketMenu(chatId, await loadSession(chatId));

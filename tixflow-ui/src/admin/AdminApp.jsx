@@ -17,6 +17,8 @@ import AdminGateStaff from './components/AdminGateStaff';
 import AdminSiteImages from './components/AdminSiteImages';
 import AdminDangerZone from './components/AdminDangerZone';
 import AdminServiceFee from './components/AdminServiceFee';
+import AdminSalesToggle from './components/AdminSalesToggle';
+import AdminNotifications from './components/AdminNotifications';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { adminApi } from '../lib/api';
 import { auth } from '../lib/firebase';
@@ -381,11 +383,21 @@ function AdminConsole({ onSignOut }) {
 
             {activeTab === 'config' && draftEvent && (
               <div className="space-y-5">
+                <AdminSalesToggle
+                  salesOpen={data.salesOpen !== false}
+                  onChanged={() => refresh()}
+                  onNotify={(msg) => showToast(msg, 'success')}
+                  onError={handleError}
+                />
                 <AdminServiceFee
                   key={data.serviceFeeBps}
                   currentBps={data.serviceFeeBps}
                   currency={data.event.currency}
                   onSaved={() => refresh()}
+                  onNotify={(msg) => showToast(msg, 'success')}
+                  onError={handleError}
+                />
+                <AdminNotifications
                   onNotify={(msg) => showToast(msg, 'success')}
                   onError={handleError}
                 />

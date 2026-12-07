@@ -61,7 +61,7 @@ publicRouter.get('/event', async (_req, res) => {
   res.json({
     event: serializeEvent(event),
     tiers: tiers.map(serializePublicTier),
-    serviceFeeRate: config.serviceFeeBps / 10_000,
+    serviceFeeRate: settings.serviceFeeBps / 10_000,
     maxTicketsPerOrder: config.maxTicketsPerOrder,
     reconciliationEnabled: settings.reconciliationEnabled === true,
     media, // admin-uploaded images (null = use the built-in default)

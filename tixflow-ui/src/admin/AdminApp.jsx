@@ -16,6 +16,7 @@ import AdminTicketConfig from './components/AdminTicketConfig';
 import AdminGateStaff from './components/AdminGateStaff';
 import AdminSiteImages from './components/AdminSiteImages';
 import AdminDangerZone from './components/AdminDangerZone';
+import AdminServiceFee from './components/AdminServiceFee';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { adminApi } from '../lib/api';
 import { auth } from '../lib/firebase';
@@ -380,6 +381,14 @@ function AdminConsole({ onSignOut }) {
 
             {activeTab === 'config' && draftEvent && (
               <div className="space-y-5">
+                <AdminServiceFee
+                  key={data.serviceFeeBps}
+                  currentBps={data.serviceFeeBps}
+                  currency={data.event.currency}
+                  onSaved={() => refresh()}
+                  onNotify={(msg) => showToast(msg, 'success')}
+                  onError={handleError}
+                />
                 <AdminSiteImages
                   onNotify={(msg) => showToast(msg, 'success')}
                   onError={handleError}

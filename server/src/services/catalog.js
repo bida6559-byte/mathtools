@@ -43,7 +43,13 @@ export async function getEvent() {
 export async function getSettings() {
   const snap = await refs.settings().get();
   // scannerSleepSeconds: gate scanner turns its camera off after this long idle (0 = never).
-  return { reconciliationEnabled: true, scannerSleepSeconds: 60, ...(snap.data() || {}) };
+  // serviceFeeBps: checkout service fee in basis points (500 = 5%); the env value is only the default.
+  return {
+    reconciliationEnabled: true,
+    scannerSleepSeconds: 60,
+    serviceFeeBps: config.serviceFeeBps,
+    ...(snap.data() || {}),
+  };
 }
 
 export function serializeEvent(e) {

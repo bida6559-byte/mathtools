@@ -124,6 +124,7 @@ adminRouter.get('/dashboard', async (_req, res) => {
       channel: orderChannel[d.data().orderReference] || 'web',
     })),
     reconciliationEnabled: settings.reconciliationEnabled === true,
+    serviceFeeBps: settings.serviceFeeBps,
   });
 });
 
@@ -254,6 +255,8 @@ adminRouter.delete('/tiers/:id', async (req, res) => {
 const settingsSchema = z
   .object({
     reconciliationEnabled: z.boolean().optional(),
+    // Checkout service fee in basis points: 0 (no fee) to 2000 (20%). 500 = 5%.
+    serviceFeeBps: z.number().int().min(0, 'The fee cannot be negative.').max(2000, 'The fee can be at most 20%.').optional(),
     // 0 = never sleep; otherwise 15 seconds to 1 hour.
     scannerSleepSeconds: z
       .number()
@@ -302,6 +305,7 @@ adminRouter.put('/settings', async (req, res) => {
   res.json({
     reconciliationEnabled: settings.reconciliationEnabled === true,
     scannerSleepSeconds: settings.scannerSleepSeconds,
+    serviceFeeBps: settings.serviceFeeBps,
   });
 });
 

@@ -47,7 +47,9 @@ export async function createOrder({ items, buyer, paymentMethod, origin = {} }) 
   // both take the last ticket.
   const order = await db.runTransaction(async (tx) => {
     const tierRefs = requested.map((i) => refs.tier(i.tierId));
-    const [eventSnap, ...tierSnaps] = await tx.getAll(refs.event(), ...tierRefs);
+    const [eventSnap, settingsSnap, ...tierSnaps] = await tx.getAll(refs.event(), refs.settings(), ...tierRefs);
+    // The fee an admin set now (read in the same transaction as the prices).
+    const feeBps = settingsSnap.data()?.serviceFeeBps ?? config.serviceFeeBps;
     if (tierSnaps.some((s) => !s.exists)) {
       throw new HttpError(400, 'One or more ticket types are no longer available.');
     }
@@ -69,7 +71,7 @@ export async function createOrder({ items, buyer, paymentMethod, origin = {} }) 
       return { tierId, tierName: tier.name, quantity, unitPricePesewas: tier.pricePesewas };
     });
 
-    const fee = Math.round((subtotal * config.serviceFeeBps) / 10_000);
+    const fee = Math.round((subtotal * feeBps) / 10_000);
     const total = subtotal + fee;
     if (total < 100) throw new HttpError(400, 'Order total is too small to process.');
 

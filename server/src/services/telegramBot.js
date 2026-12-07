@@ -372,7 +372,8 @@ async function askQuantity(chatId, session, tierId, messageId) {
 }
 
 async function cartLines(cart) {
-  const [event, tiers] = await Promise.all([getEvent(), getTiers()]);
+  const [event, tiers, settings] = await Promise.all([getEvent(), getTiers(), getSettings()]);
+  const feeBps = settings.serviceFeeBps;
   const lines = [];
   let subtotal = 0;
   for (const [tierId, qty] of Object.entries(cart || {})) {
@@ -382,17 +383,18 @@ async function cartLines(cart) {
     subtotal += price * qty;
     lines.push(`• ${qty} × ${escapeHtml(tier.name)} — ${money(event.currency, price * qty)}`);
   }
-  const fee = Math.round(subtotal * config.serviceFeeBps) / 10_000;
-  return { event, lines, subtotal, fee, total: subtotal + fee };
+  // Same rounding as the server (whole pesewas).
+  const fee = Math.round(subtotal * 100 * feeBps / 10_000) / 100;
+  return { event, lines, subtotal, fee, total: subtotal + fee, feePercent: feeBps / 100 };
 }
 
 async function showCart(chatId, cart, messageId) {
-  const { event, lines, total } = await cartLines(cart);
+  const { event, lines, total, feePercent } = await cartLines(cart);
   const keyboard = [[{ text: 'Add another ticket type', callback_data: 'menu' }]];
   if (lines.length) keyboard.unshift([{ text: 'Continue', callback_data: 'checkout' }]);
   keyboard.push([{ text: 'Start over', callback_data: 'reset' }]);
   const text = lines.length
-    ? `<b>Your tickets</b>\n${lines.join('\n')}\n\nEstimated total: <b>${money(event.currency, total)}</b> (incl. ${config.serviceFeeBps / 100}% service fee)`
+    ? `<b>Your tickets</b>\n${lines.join('\n')}\n\nEstimated total: <b>${money(event.currency, total)}</b> (incl. ${feePercent}% service fee)`
     : 'Your cart is empty.';
   return editMessageText(chatId, messageId, text, { reply_markup: { inline_keyboard: keyboard } });
 }
@@ -416,7 +418,7 @@ function askPhone(chatId) {
 }
 
 async function showSummary(chatId, session) {
-  const { event, lines, total } = await cartLines(session.cart);
+  const { event, lines, total, feePercent } = await cartLines(session.cart);
   if (!lines.length) return showTicketMenu(chatId, session);
   const b = session.buyer || {};
   const text = [
@@ -429,7 +431,7 @@ async function showSummary(chatId, session) {
     `Email: ${escapeHtml(b.email)}`,
     `Membership: ${b.membership === 'member' ? 'Member' : 'Non-member'}`,
     '',
-    `Total: <b>${money(event.currency, total)}</b> (incl. ${config.serviceFeeBps / 100}% service fee)`,
+    `Total: <b>${money(event.currency, total)}</b> (incl. ${feePercent}% service fee)`,
   ].join('\n');
   await saveSession(chatId, { state: 'confirm' });
   return sendMessage(chatId, text, {
